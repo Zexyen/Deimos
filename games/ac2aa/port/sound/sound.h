@@ -160,6 +160,11 @@ int SetPortMaxVoices(u32 port, u8 voices);  // RPC 0x1050, never sent by AC2
 int SetEffectAttr(const u8* attr);
 /* The voice status (§4.8), kVoiceStatusSize bytes. */
 const u8* VoiceStatus();
+/* sceHSyn_GetChStat (RPC 0x1090): 16-byte per-channel state bitmask
+   (bit 0 held, bit 1 damped, bit 2 released). */
+int GetChStat(u32 port, u8 out[16]);
+/* sceHSyn_MSGetVoiceStateByID (RPC 0x1100): active voice count for (port, id). */
+int VoiceCountById(u32 port, u8 id);
 }  // namespace syn
 
 /* MODMIDI: the sequencer (§7), as AC2 uses it: 4 players of SQ files, player p
@@ -177,6 +182,8 @@ int SetLocation(u32 player, u32 tick);
 /* sceMidi_ATick: each playing player advances one tick, writing its events. */
 void Tick();
 u32 Status(u32 player);
+u8 GetAbsoluteTempo(u32 player);
+int SetRelativeTempo(u32 player, u16 tempo);
 }  // namespace seq
 
 /* FSIOPSND: the RPC server 0x1010, the tick and its BGM bookkeeping, the SE

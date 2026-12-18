@@ -34,14 +34,15 @@ namespace {
 
 using namespace ps2host::iop;
 
-// 66 lines at the engine's NTSC line rate: 4194.67 us, 238.4 Hz (the libraries are told 4167 us).
-constexpr u64 kTickNs = u64(66 * 1e9 / 15734.25 + 0.5);
+// AC2:AA FSIOPSND uses a 32-bit SYSCLOCK hard timer at USec2SysClock(4167) = exact 4167 us (240 Hz).
+constexpr u64 kTickNs = kTickUs * 1000ull;
 constexpr u32 kSeBufferSize = 0x400, kPacketSize = 0x4000;
 
 u32 se_buffer = 0, packet = 0;  // IOP RAM the EE writes into; the original's are static, so these are allocated once
 int tick_state = 0;             // 0 gated, 1 ticking, 2 quit
 s32 loop_request[kPlayers];     // a BGM's plays left (0x2030): -1 none asked, 0 forever, n the last n
 u8 bgm_state[kPlayers];         // low nibble: 0 none, 1 stopped, 2 playing, 3 paused; 0x10 = pan forced to the centre
+u16 rel_tempo[kPlayers] = {0x100, 0x100, 0x100, 0x100};
 u16 core1_volume = 0x3FFF;      // core 1's master volume (0x30)
 u16 out_stereo = 1;             // 0 mono
 
@@ -59,8 +60,10 @@ void StartTicking() {
 
 s32 FsInit() {  // 0x10, fsSnd_Init (§9.1)
     mixer::Init();
-    mixer::SetEffectEndAddr(1, 0x1FFFFF);  // core 1's effect area ends at the top of SPU RAM
-    mixer::SetCoreMix(1, 0xFCF);           // core 1's MMIX: all but its sound-data input to the reverb
+    mixer::SetEffectEndAddr(0, 0x1DFFFF);  // AC2:AA fsSnd_Init sets both core 0 and core 1 effect end addresses
+    mixer::SetEffectEndAddr(1, 0x1FFFFF);
+    mixer::SetCoreMix(0, 0x0FC0);
+    mixer::SetCoreMix(1, 0x0FCC);
     for (u32 core = 0; core < 2; ++core) {
         mixer::SetCoreEffectVolume(core, 0, 0);
         mixer::SetCoreStreamVolume(core, 0, 0);
@@ -70,6 +73,7 @@ s32 FsInit() {  // 0x10, fsSnd_Init (§9.1)
     for (u32 p = 0; p < kPlayers; ++p) {
         loop_request[p] = -1;
         bgm_state[p] = 0;
+        rel_tempo[p] = 0x100;
     }
     seq::Init();
     out_stereo = 1;
@@ -87,7 +91,10 @@ s32 FsInit() {  // 0x10, fsSnd_Init (§9.1)
 
 void SoundOn() {  // 0x40 (§9.2)
     for (u32 p = kPlayers; p-- > 0;)
-        if ((bgm_state[p] & 0xF) == 2) seq::PlaySwitch(p, true);
+        if ((bgm_state[p] & 0xF) == 2) {
+            seq::PlaySwitch(p, true);
+            seq::SetRelativeTempo(p, rel_tempo[p]);
+        }
     if (tick_state == 0) {
         StartTicking();
         Tick();  // the original wakes its tick thread, which outranks the RPC thread
@@ -158,6 +165,63 @@ void MakeMonoHd(u32 dst, u32 src, u32 size) {
     }
 }
 
+/* AC2:AA fsSnd_GetHdAdsr (0x110) and fsSnd_SetHdAdsr (0x120): read or rewrite
+   the packed (adsr1 << 16) | adsr2 fields of every sample in program `prog_idx`
+   of an HD bank in IOP RAM. */
+u32 GetHdAdsr(u32 hd_addr, u32 size, u32 prog_idx) {
+    if (!Iop(hd_addr, size)) return 0;
+    const u32 prog = hd_addr + IopU32(hd_addr + hd::kProg),
+              sset = hd_addr + IopU32(hd_addr + hd::kSset),
+              smpl = hd_addr + IopU32(hd_addr + hd::kSmpl);
+    if (prog_idx > hd::MaxIndex(prog)) return 0;
+    const u32 offset = hd::Offset(prog, prog_idx);
+    if (offset == 0xFFFFFFFF) return 0;
+    const u32 program = prog + offset, splits = IopU8(program + hd::prog::kSplitCount);
+    if (!splits) return 0;
+    u32 adsr = 0;
+    u32 split = program + IopU32(program + hd::prog::kSplits);
+    for (u32 n = 0; n < splits; ++n, split += hd::split::kStride) {
+        const u32 set_index = IopU16(split + hd::split::kSset);
+        if (set_index > hd::MaxIndex(sset)) continue;
+        const u32 samples = sset + hd::Offset(sset, set_index);
+        for (u32 k = 0; k < IopU8(samples + hd::sset::kSampleCount); ++k) {
+            const u32 sample = IopU16(samples + hd::sset::kSamples + 2 * k);
+            if (sample > hd::MaxIndex(smpl)) continue;
+            const u32 s = smpl + hd::Offset(smpl, sample);
+            adsr = (u32(IopU16(s + hd::smpl::kAdsr1)) << 16) | u32(IopU16(s + hd::smpl::kAdsr2));
+        }
+    }
+    return adsr;
+}
+
+void SetHdAdsr(u32 hd_addr, u32 size, u32 prog_idx, u32 adsr) {
+    if (!Iop(hd_addr, size)) return;
+    const u32 prog = hd_addr + IopU32(hd_addr + hd::kProg),
+              sset = hd_addr + IopU32(hd_addr + hd::kSset),
+              smpl = hd_addr + IopU32(hd_addr + hd::kSmpl);
+    if (prog_idx > hd::MaxIndex(prog)) return;
+    const u32 offset = hd::Offset(prog, prog_idx);
+    if (offset == 0xFFFFFFFF) return;
+    const u32 program = prog + offset, splits = IopU8(program + hd::prog::kSplitCount);
+    if (!splits) return;
+    const u16 adsr1 = u16(adsr >> 16), adsr2 = u16(adsr & 0xFFFF);
+    u32 split = program + IopU32(program + hd::prog::kSplits);
+    for (u32 n = 0; n < splits; ++n, split += hd::split::kStride) {
+        const u32 set_index = IopU16(split + hd::split::kSset);
+        if (set_index > hd::MaxIndex(sset)) continue;
+        const u32 samples = sset + hd::Offset(sset, set_index);
+        for (u32 k = 0; k < IopU8(samples + hd::sset::kSampleCount); ++k) {
+            const u32 sample = IopU16(samples + hd::sset::kSamples + 2 * k);
+            if (sample > hd::MaxIndex(smpl)) continue;
+            const u32 s = smpl + hd::Offset(smpl, sample);
+            if (u8* p = Iop(s + hd::smpl::kAdsr1, 4)) {
+                std::memcpy(p, &adsr1, 2);
+                std::memcpy(p + 2, &adsr2, 2);
+            }
+        }
+    }
+}
+
 void SeFlush() {  // 0x1080 (§11): the EE's records into the synth's streams, for its next tick
     const u32 count = std::min(IopU32(se_buffer), kSeBufferSize - 4);
     for (u32 p = se_buffer + 4, end = p + count; p < end;) {
@@ -207,7 +271,12 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     case 0xE0: return s32(mixer::StartStream(u16(w(1)), u16(w(2)), w(3), w(4)));
     case 0xF0: return s32(mixer::StreamStatus(u16(w(1))));
     case 0x100: mixer::SetRawCoreAttr(u16(w(1)), u16(w(2))); return 0;
-    case 0x1000: return mixer::UploadSampleData(u16(w(1)), 0, w(2), w(3), w(4)) == w(4) ? 0 : -1;  // sceHSyn_VoiceTrans
+    case 0x110: return s32(GetHdAdsr(w(1), w(2), w(3)));
+    case 0x120: SetHdAdsr(w(1), w(2), w(3), w(4)); return 0;
+    case 0x1000: {
+        const u32 expected = (w(4) + 63u) & ~63u;
+        return mixer::UploadSampleData(u16(w(1)), 0, w(2), w(3), w(4)) == expected ? 0 : -1;  // sceHSyn_VoiceTrans
+    }
     case 0x1010: return syn::Load(w(1), w(2), w(3), w(4));
     case 0x1030: return syn::AllNoteOff(w(1));
     case 0x1040: syn::SetPortPriority(w(1), u8(w(2))); return 0;
@@ -218,14 +287,15 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     }
     case 0x1070: MakeMonoHd(w(1), w(2), w(3)); return 0;
     case 0x1080: SeFlush(); return 0;
+    case 0x1100: return syn::VoiceCountById(w(1), u8(w(2)));
     case 0x2010: return p < kPlayers && (bgm_state[p] & 0xF) > 1;
-    case 0x2000: case 0x2030: case 0x2040: case 0x2050: case 0x2060: case 0x2070: break;  // below
+    case 0x2000: case 0x2030: case 0x2040: case 0x2050: case 0x2060: case 0x2070: case 0x2080: break;  // below
     case 0x3020: return ads::Start(w(1), w(2));
     case 0x3030: return ads::Close(w(1));
     case 0x3050: return ads::Stop(w(1));
     case 0x3060: return ads::Pause(w(1));
     case 0x3070: return ads::Volume(w(1), u16(w(2)), u16(w(3)));
-    case 0x3080: mixer::SetCoreMix(procedure & 1, w(1) == 1 ? 0xFFF : 0xFCF); return 0;  // the stream to reverb, or not
+    case 0x3080: mixer::SetCoreMix(procedure & 1, w(1) == 1 ? 0xFFC : 0xFCC); return 0;  // the stream to reverb, or not
     case 0x3090: {
         const u32 state = ads::State(w(1)) & 0xF;
         return (state >= 1 && state <= 3) || state == 5 || state == 6;
@@ -255,6 +325,7 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
         }
         syn::ResetAllControllers(p);
         const s32 ret = seq::PlaySwitch(p, true);
+        seq::SetRelativeTempo(p, rel_tempo[p]);
         SetBgm(p, 2);
         return ret;
     }
@@ -271,8 +342,20 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     }
     case 0x2060: {  // resume
         const s32 ret = seq::PlaySwitch(p, true);
+        seq::SetRelativeTempo(p, rel_tempo[p]);
         SetBgm(p, 2);
         return ret;
+    }
+    case 0x2080: {  // relative tempo (AC2:AA)
+        u32 abs_tempo = seq::GetAbsoluteTempo(p);
+        if (!abs_tempo) abs_tempo = 0x14;
+        u32 tempo = u16(w(2));
+        const u32 lo = 0x1400u / abs_tempo;
+        const u32 hi = 0x40000u / abs_tempo;
+        if (tempo < lo) tempo = lo;
+        if (tempo > hi) tempo = hi;
+        rel_tempo[p] = u16(tempo);
+        return seq::SetRelativeTempo(p, rel_tempo[p]);
     }
     default: {  // 0x2070: load a bank, and say whether this player's BGM is mono
         const s32 ret = syn::Load(p, w(2), w(3), w(4));
@@ -293,6 +376,11 @@ void Init() {
 
 std::vector<u8> Rpc(u32 procedure, const std::vector<u8>& data) {
     ps2host::iop::SoundCatchUp();
+    if ((procedure & 0xFFFF0) == 0x1090) {
+        std::vector<u8> reply(16, 0);
+        syn::GetChStat(Arg(data, 1), reply.data());
+        return reply;
+    }
     if ((procedure & 0xFFFF0) == 0x81020) {
         // The voice status, and the 8 bytes after it in the original's memory
         // (its manager's first word, 2, and a pointer). The EE never reads it.

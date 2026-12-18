@@ -59,6 +59,7 @@ struct Player {
     u32 dataStart, cur;  // the block's events, the next one (IOP)
     u32 nextTick;   // the next event's tick
     u32 acc, tickLen, division, usecPerQN;
+    u16 relTempo = 0x100;
     u8 runningStatus, noDelta, nrpnMsb, dataEntry;
     u16 chUsed;     // channels sent to since the last all-notes-off
     u8 saved[16][kSavedCount];  // kSaved's values, 0xFF unset
@@ -87,7 +88,7 @@ void ReadDelta(Player& pl) {
    the IOP (and a tickLen of 0 would never let a tick end); they give the
    shortest MIDI tick instead. */
 void CalcTickLen(Player& pl) {
-    pl.tickLen = std::max(1u, (((pl.usecPerQN << 7) / std::max(1u, pl.division)) << 8) / 0x100);
+    pl.tickLen = std::max(1u, (((pl.usecPerQN << 7) / std::max(1u, pl.division)) << 8) / std::max(1u, u32(pl.relTempo)));
 }
 
 void Rewind(Player& pl) {
@@ -264,6 +265,7 @@ void MidiTick(u32 p) {
 void Init() {
     for (u32 p = 0; p < kPlayers; p++) {
         Load(p, 0);
+        players[p].relTempo = 0x100;
         std::fill(std::begin(players[p].outPort), std::end(players[p].outPort), u16(1 << p));
         syn::StreamClear(p);
     }
@@ -343,5 +345,18 @@ void Tick() {
 }
 
 u32 Status(u32 player) { return player < kPlayers ? players[player].status : 0; }
+
+u8 GetAbsoluteTempo(u32 player) {
+    if (player >= kPlayers || !players[player].usecPerQN) return 0;
+    const u32 bpm = 60000000u / players[player].usecPerQN;
+    return u8(std::min<u32>(bpm, 255u));
+}
+
+int SetRelativeTempo(u32 player, u16 tempo) {
+    if (player >= kPlayers) return -1;
+    players[player].relTempo = tempo ? tempo : 0x100;
+    CalcTickLen(players[player]);
+    return 0;
+}
 
 }  // namespace ac2::sound::seq

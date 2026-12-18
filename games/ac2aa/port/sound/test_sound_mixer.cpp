@@ -1090,6 +1090,145 @@ void TestSpatialHrtfAndSurround() {
     ps2host::iop::Free(iop_buf);
 }
 
+/* 12. AC2:AA extensions: 64-byte DMA voice transfer alignment, FSIOPSND new
+   RPCs (GetHdAdsr/SetHdAdsr, GetChStat, VoiceCountById, SetRelativeTempo),
+   and FSIOPAPM (0x1234) VAGp briefing voice playback. */
+void TestAc2aaSoundExtensions() {
+    std::printf("Test 12: AC2:AA sound extensions (DMA alignment, new FSIOPSND RPCs, FSIOPAPM)\n");
+    HeldClock held;
+    using namespace ac2::sound;
+
+    auto call_fs = [](u32 proc, std::initializer_list<u32> words) {
+        std::vector<u8> req(64, 0);
+        u32 idx = 1;
+        for (u32 w : words) {
+            if ((idx + 1) * 4 <= req.size()) std::memcpy(req.data() + idx * 4, &w, 4);
+            ++idx;
+        }
+        return fs::Rpc(proc, req);
+    };
+    auto reply_u32 = [](const std::vector<u8>& r) {
+        u32 v = 0;
+        if (r.size() >= 4) std::memcpy(&v, r.data(), 4);
+        return v;
+    };
+
+    // 1. 64-byte DMA alignment on both Native and Spu2 backends (LIBSD.IRX parity).
+    const u32 iop_buf = ps2host::iop::Allocate(0x100);
+    std::vector<u8> dummy(0x100, 0);
+    WriteIopBytes(iop_buf, dummy.data(), u32(dummy.size()));
+    for (mixer::Backend b : {mixer::Backend::Native, mixer::Backend::Spu2}) {
+        mixer::InitBackend(b);
+        mixer::Init();
+        Check(mixer::UploadSampleData(0, 0, iop_buf, 0x5010, 0x20) == 0x40,
+              b == mixer::Backend::Native ? "native UploadSampleData rounds 0x20 up to 0x40"
+                                          : "SPU2 SdVoiceTrans rounds 0x20 up to 0x40");
+        Check(mixer::UploadSampleData(0, 0, iop_buf, 0x5010, 0x40) == 0x40,
+              b == mixer::Backend::Native ? "native UploadSampleData keeps aligned 0x40"
+                                          : "SPU2 SdVoiceTrans keeps aligned 0x40");
+        Check(mixer::UploadSampleData(0, 8, iop_buf, 0x5010, 0x20) == 0,
+              b == mixer::Backend::Native ? "native UploadSampleData IO mode returns 0"
+                                          : "SPU2 SdVoiceTrans IO mode returns 0");
+    }
+    ps2host::iop::Free(iop_buf);
+
+    // 2. FSIOPSND new RPCs: GetHdAdsr (0x110), SetHdAdsr (0x120), GetChStat (0x1090),
+    //    VoiceCountById (0x1100), SetRelativeTempo (0x2080).
+    mixer::InitBackend(mixer::Backend::Native);
+    fs::Init();
+    (void)call_fs(0x10, {});
+    const u32 hd_size = 0x160;
+    const u32 hd_iop = ps2host::iop::Allocate(hd_size);
+    std::vector<u8> zeros(hd_size, 0);
+    WriteIopBytes(hd_iop, zeros.data(), hd_size);
+    WriteIopBytes(hd_iop + 0x00, "IECSsreV", 8);
+    WriteIopBytes(hd_iop + 0x10, "IECSdaeH", 8);
+    WriteIopU32(hd_iop + 0x24, 0x40);
+    WriteIopU32(hd_iop + 0x28, 0x90);
+    WriteIopU32(hd_iop + 0x2C, 0xC0);
+    WriteIopU32(hd_iop + 0x30, 0x120);
+    WriteIopBytes(hd_iop + 0x40, "IECSgorP", 8);
+    WriteIopU32(hd_iop + 0x4C, 0);
+    WriteIopU32(hd_iop + 0x50, 0x14);
+    WriteIopU32(hd_iop + 0x54 + 0x00, 0x24);
+    WriteIopU8(hd_iop + 0x54 + 0x04, 1);
+    WriteIopU16(hd_iop + 0x54 + 0x24 + 0x00, 0);
+    WriteIopBytes(hd_iop + 0x90, "IECStesS", 8);
+    WriteIopU32(hd_iop + 0x9C, 0);
+    WriteIopU32(hd_iop + 0xA0, 0x14);
+    WriteIopU8(hd_iop + 0xA4 + 0x03, 1);
+    WriteIopU16(hd_iop + 0xA4 + 0x04, 0);
+    WriteIopBytes(hd_iop + 0xC0, "IECSlpmS", 8);
+    WriteIopU32(hd_iop + 0xCC, 0);
+    WriteIopU32(hd_iop + 0xD0, 0x14);
+    WriteIopU16(hd_iop + 0xD4 + 0x12, 0x000F);
+    WriteIopU16(hd_iop + 0xD4 + 0x14, 0x1FC4);
+    WriteIopBytes(hd_iop + 0x120, "IECSigaV", 8);
+    WriteIopU32(hd_iop + 0x12C, 0);
+    WriteIopU32(hd_iop + 0x130, 0x14);
+
+    const u32 orig_adsr = reply_u32(call_fs(0x110, {hd_iop, hd_size, 0}));
+    Check(orig_adsr == 0x000F1FC4u, "FSIOPSND 0x110 GetHdAdsr reads initial packed ADSR");
+    const u32 new_adsr = 0x12345678u;
+    (void)call_fs(0x120, {hd_iop, hd_size, 0, new_adsr});
+    const u32 updated_adsr = reply_u32(call_fs(0x110, {hd_iop, hd_size, 0}));
+    Check(updated_adsr == new_adsr, "FSIOPSND 0x120 SetHdAdsr updates packed ADSR");
+
+    const std::vector<u8> ch_stat = call_fs(0x1090, {0});
+    Check(ch_stat.size() == 16 && ch_stat[0] == 0, "FSIOPSND 0x1090 GetChStat returns 16-byte channel status");
+    Check(reply_u32(call_fs(0x1100, {0, 0})) == 0, "FSIOPSND 0x1100 VoiceCountById returns 0 when idle");
+    Check(reply_u32(call_fs(0x2080, {0, 0x140})) == 0, "FSIOPSND 0x2080 SetRelativeTempo succeeds");
+    ps2host::iop::Free(hd_iop);
+
+    // 3. FSIOPAPM (0x00001234): VAGp ADPCM briefing voice state machine + mix output.
+    const std::vector<u8> vag_blocks = MakeAdpcmWave(64, false, 0, 1);
+    std::vector<u8> disc_img(2 * ps2host::kSectorSize, 0);
+    std::memcpy(disc_img.data(), "VAGp", 4);
+    const u32 vag_sz = u32(vag_blocks.size());
+    const u32 vag_rate = 44100u;
+    auto write_be32 = [&](std::size_t off, u32 v) {
+        disc_img[off + 0] = u8(v >> 24);
+        disc_img[off + 1] = u8(v >> 16);
+        disc_img[off + 2] = u8(v >> 8);
+        disc_img[off + 3] = u8(v);
+    };
+    write_be32(0x0C, vag_sz);
+    write_be32(0x10, vag_rate);
+    std::memcpy(disc_img.data() + 0x40, vag_blocks.data(), vag_blocks.size());
+    ps2host::GuestDisc().Use(disc_img);
+
+    auto call_apm = [](u32 proc, u32 arg0 = 0) {
+        std::vector<u8> req(16, 0);
+        std::memcpy(req.data(), &arg0, 4);
+        return apm::Rpc(proc, req);
+    };
+
+    apm::Reset();
+    mixer::SetAuxMixCallback(apm::Mix);
+    Check(reply_u32(call_apm(0x8400)) == 0x1000, "FSIOPAPM starts idle (0x1000)");
+    (void)call_apm(0x8500, 0);
+    Check(reply_u32(call_apm(0x8400)) == 0x3000, "FSIOPAPM CdStInit transitions to preloaded (0x3000)");
+    (void)call_apm(0x8800, 0x3FFF);
+    (void)call_apm(0x8100, 0);
+    Check(reply_u32(call_apm(0x8400)) == 0x4002, "FSIOPAPM Start transitions to playing (0x4002)");
+
+    std::vector<s16> apm_out;
+    mixer::NativeInstance()->SetOutput([&](const s16* frames, u32 count) {
+        apm_out.insert(apm_out.end(), frames, frames + std::size_t(count) * 2);
+    });
+    mixer::SetCoreMainVolume(1, 0x3FFF, 0x3FFF);
+    ps2host::AdvanceClock(200'000'000ull);
+    ps2host::iop::SoundCatchUp();
+
+    s32 apm_peak = 0;
+    for (s16 s : apm_out) apm_peak = std::max(apm_peak, std::abs(s32(s)));
+    Check(apm_peak > 500, "FSIOPAPM briefing voice mixes non-silent audio through native mixer");
+    Check(reply_u32(call_apm(0x8400)) == 0x8000, "FSIOPAPM transitions to ended (0x8000) after clip finishes");
+    (void)call_apm(0x8900, 0);
+    Check(reply_u32(call_apm(0x8400)) == 0x1000, "FSIOPAPM Close transitions back to idle (0x1000)");
+    mixer::SetAuxMixCallback(nullptr);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1109,6 +1248,7 @@ int main(int argc, char** argv) {
     BenchmarkNativeVsSpu2();
     TestSpatialCoordinates();
     TestSpatialHrtfAndSurround();
+    TestAc2aaSoundExtensions();
 
     std::printf(g_failures ? "ac2 sound mixer tests: %d failed\n" : "ac2 sound mixer tests: all passed\n", g_failures);
     return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

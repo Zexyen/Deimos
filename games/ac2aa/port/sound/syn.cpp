@@ -886,4 +886,31 @@ int SetEffectAttr(const u8* attr) {
 
 const u8* VoiceStatus() { return status; }
 
+int GetChStat(u32 port, u8 out[16]) {
+    std::memset(out, 0, 16);
+    if (port >= kPorts) return -1;
+    for (u32 c = 0; c < 16; ++c) {
+        const Channel& ch = ports[port].ch[c];
+        u8 s = 0;
+        if (!ch.a.empty()) s |= 1;
+        if (!ch.b.empty()) s |= 2;
+        if (!ch.c.empty()) s |= 4;
+        out[c] = s;
+    }
+    return 0;
+}
+
+int VoiceCountById(u32 port, u8 id) {
+    if (port >= kPorts) return -1;
+    int count = 0;
+    for (const Channel& ch : ports[port].ch) {
+        for (const List* list : {&ch.a, &ch.b, &ch.c}) {
+            for (const Voice* v : list->v) {
+                if (v->id == id && count < 48) ++count;
+            }
+        }
+    }
+    return count;
+}
+
 }  // namespace ac2::sound::syn
