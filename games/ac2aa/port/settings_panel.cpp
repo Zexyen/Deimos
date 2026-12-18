@@ -1709,6 +1709,7 @@ void ClosePanel() {
 
 void OpenPanel() {
     if (g_st.open) return;
+    ReleaseMouseCapture();
     g_st.open = true;
     g_st.ui.binding = -1;
     g_st.ui.sliding = false;

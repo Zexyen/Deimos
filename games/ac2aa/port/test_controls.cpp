@@ -37,11 +37,13 @@ std::map<std::string, std::string> g_settings;
 ps2host::HostMouseState g_mouse{};
 u64 g_frame = 100;
 bool g_focused = true;
+bool g_pc_menu_open = false;
 bool g_mouse_captured = false;
 int g_f001448e8_calls = 0;
 void (*g_controller_filter)(ps2host::HostPadState*) = nullptr;
 u16 (*g_keyboard_mapper)() = nullptr;
 std::set<int> g_keys_down;
+void (*g_on_f00103830)() = nullptr;
 void (*g_on_f00103ed8)() = nullptr;
 u16 g_last_f0013e6d8_buttons = 0;
 
@@ -71,7 +73,9 @@ void Expect(bool cond, const char* expr, int line) {
 
 }  // namespace
 
-void F_00103830(lifted::Context&) {}
+void F_00103830(lifted::Context&) {
+    if (g_on_f00103830) g_on_f00103830();
+}
 void F_00103ED8(lifted::Context&) {
     if (g_on_f00103ed8) g_on_f00103ed8();
 }
@@ -131,7 +135,7 @@ u64 FrameNumber() { return g_frame; }
 bool WindowFocused() { return g_focused; }
 bool KeysScripted() { return false; }
 bool HostKeyDown(int vk) { return g_keys_down.count(vk) != 0; }
-bool PcMenuOpen() { return false; }
+bool PcMenuOpen() { return g_pc_menu_open; }
 
 bool TakeHostMouse(HostMouseState* state) {
     if (!state) return false;
@@ -340,6 +344,22 @@ void TestArenaDefeatEnablesMenuKeys() {
     EXPECT(map_key('C') == 0u);
     EXPECT(map_key('M') == Bit(kSelect));
 
+    // i.Link Co-op (game_mode=5) must release mouse capture and ignore KBM gameplay.
+    g_mem.Write(kGameState + 0x132u, 5u, 1);
+    step_ac_input(0x00109E08u);
+    EXPECT(!g_mouse_captured);
+
+    // 2P Splitscreen Co-op (game_mode=4, kRaVsMain) captures mouse for live P0.
+    g_mem.Write(kGameState + 0x132u, 4u, 1);
+    step_ac_input(0x00109F90u);
+    EXPECT(g_mouse_captured);
+
+    // F9 PC Settings Panel open must immediately release mouse capture.
+    g_pc_menu_open = true;
+    step_ac_input(0x00109F90u);
+    EXPECT(!g_mouse_captured);
+    g_pc_menu_open = false;
+
     // In-mission cutscenes (mission_state=0, input_locked=1) keep mission
     // keyboard mode so Esc still emits Start (cutscene skip) and releases mouse.
     g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
@@ -413,6 +433,25 @@ void TestPauseMenuSelectAndAbortKeys() {
     it_pause->second(c);
     g_on_f00103ed8 = nullptr;
     EXPECT(checked_inside_pause);
+
+    // MapScreenOverride (F_00103830) also releases mouse capture and maps Esc.
+    auto it_map = g_overrides.find(0x00103830u);
+    EXPECT(it_map != g_overrides.end());
+    if (it_map != g_overrides.end()) {
+        static bool checked_inside_map = false;
+        checked_inside_map = false;
+        g_on_f00103830 = [] {
+            checked_inside_map = true;
+            EXPECT(!g_mouse_captured);
+            g_keys_down.clear();
+            g_keys_down.insert(VK_ESCAPE);
+            EXPECT(g_keyboard_mapper() == u16(Bit(kSelect) | Bit(kCircle)));
+            g_keys_down.clear();
+        };
+        it_map->second(c);
+        g_on_f00103830 = nullptr;
+        EXPECT(checked_inside_map);
+    }
 }
 
 void TestLimiterReleaseKeyboardBinding() {
@@ -642,6 +681,37 @@ void TestModernTwinStickAndLeftStickDpadStrip() {
     ps2host::SetSetting("controller_layout", "classic");
 }
 
+void TestMouseButtonsWheelAndInvertY() {
+    using namespace ps2host::bindings;
+    ac2::ActionMasks a{};
+    a.fire_weapon = Bit(kSquare);
+    a.event_blade = Bit(kCircle);
+    a.change_weapon = Bit(kTriangle);
+    a.look_up = Bit(kR2);
+    a.look_down = Bit(kL2);
+
+    ac2::MouseWheelState wheel{};
+    EXPECT(ac2::MapNativeMouseButtons(1u, 0.0f, wheel, a) == Bit(kSquare));              // LMB = fire
+    EXPECT(ac2::MapNativeMouseButtons(4u, 0.0f, wheel, a) == Bit(kCircle));              // RMB = blade/event
+    EXPECT(ac2::MapNativeMouseButtons(2u, 0.0f, wheel, a) == u16(Bit(kR2) | Bit(kL2)));  // MMB = center camera
+
+    // Wheel swap: 2 notches pulse on frame 1, off frame 2 (rising-edge gap), on frame 3.
+    EXPECT(ac2::MapNativeMouseButtons(0u, 2.0f, wheel, a) == Bit(kTriangle));
+    EXPECT(ac2::MapNativeMouseButtons(0u, 0.0f, wheel, a) == 0u);
+    EXPECT(ac2::MapNativeMouseButtons(0u, 0.0f, wheel, a) == Bit(kTriangle));
+    EXPECT(ac2::MapNativeMouseButtons(0u, 0.0f, wheel, a) == 0u);
+
+    // Mouse look sensitivity & invert Y.
+    const float rad100 = ac2::MouseRadiansPerPixel(100);
+    const float rad200 = ac2::MouseRadiansPerPixel(200);
+    EXPECT(std::fabs(rad200 - 2.0f * rad100) < 1e-6f);
+    const auto normal = ac2::ApplyMouseLookDelta(0.0f, 0.0f, -1.1781f, 1.1781f, 10.0f, -10.0f, rad100, false);
+    const auto inverted = ac2::ApplyMouseLookDelta(0.0f, 0.0f, -1.1781f, 1.1781f, 10.0f, -10.0f, rad100, true);
+    EXPECT(normal.dpitch > 0.0f);
+    EXPECT(inverted.dpitch < 0.0f);
+    EXPECT(std::fabs(normal.dpitch + inverted.dpitch) < 1e-6f);
+}
+
 }  // namespace
 
 int main() {
@@ -652,6 +722,7 @@ int main() {
     TestPauseMenuSelectAndAbortKeys();
     TestLimiterReleaseKeyboardBinding();
     TestModernTwinStickAndLeftStickDpadStrip();
+    TestMouseButtonsWheelAndInvertY();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

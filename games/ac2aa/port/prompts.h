@@ -2,11 +2,11 @@
  * Armored Core 2: Dynamic platform button prompts (PlayStation, Xbox,
  * Nintendo Switch, and live-rebindable Keyboard keycaps).
  *
- * Overrides AC2's 64x64 menu button icon atlas (54d45c3933f86c95-3501a0753e54416f-00001994)
+ * Overrides AC2:AA's 64x64 menu button icon atlas (54d45c3933f86c95-3501a0753e54416f-00001994)
  * via ps2host::texture_pack::SetOverride with high-resolution procedural art
- * drawn through ps2host::prompt_art, and updates AC2's Key Assign button label
- * strings (0x00441018..0x00441080) to match the active input device or chosen
- * prompt style.
+ * drawn through ps2host::prompt_art, and updates AC2:AA's Key Assign button
+ * label strings (0x004D9C10..0x004D9C78) to match the active input device or
+ * chosen prompt style.
  */
 
 #ifndef AC2_PORT_PROMPTS_H
@@ -63,8 +63,8 @@ PromptStyle ResolvePromptStyle(PromptMode mode, ps2host::InputDevice last_device
 std::vector<std::uint32_t> RenderButtonAtlasPixels(PromptStyle style, const ps2host::bindings::Table& menu_keys,
                                                    int scale = 8);
 
-/* Formats a compact (1..3 char) label compatible with AC2's Key Assign font
-   (e2c555095d413d0) for a given Win32 virtual key code. */
+/* Formats a compact (1..3 char) label compatible with AC2:AA's Key Assign font
+   glyph table (0x00497F00 / F_0028A568) for a given Win32 virtual key code. */
 std::string FormatKeyAssignKeyLabel(int vk);
 
 /* Returns the 14 Key Assign button labels in AC2's table order:
