@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="affogato-token" content="{{TOKEN}}">
+<title>Deimos · Affogato Launcher</title>
+<link rel="icon" href="/icon.png">
+<style>
+@font-face{font-family:"Orbitron";font-weight:700;src:url(fonts/orbitron-700.woff2) format("woff2")}
+@font-face{font-family:"Orbitron";font-weight:900;src:url(fonts/orbitron-900.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:500;src:url(fonts/rajdhani-500.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:600;src:url(fonts/rajdhani-600.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:700;src:url(fonts/rajdhani-700.woff2) format("woff2")}
+
+:root{
+  --void:#03070f; --deep:#071226; --panel:rgba(14,52,66,.55); --panel-2:rgba(9,32,44,.78);
+  --line:#2c9fc4; --line-dim:rgba(63,180,255,.28); --cyan:#3fb4ff; --ice:#5fe0ff; --text:#d6ecf5; --mute:#7fa3b5;
+  --mars:#ff6a2f; --mars-2:#c43b18; --amber:#ffd23a; --ok:#4cff8a;
+  --hud:"Orbitron",sans-serif; --ui:"Rajdhani",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#010307;color:var(--text);font-family:var(--ui);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+[data-nav]:focus-visible{outline:none} /* the .sel style follows focus and shows it */
+
+/* ---------- the window: a 1280x720 stage scaled to fit */
+.frame{width:1280px;height:720px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transform-origin:center}
+.win{position:absolute;inset:0;overflow:hidden;background:radial-gradient(ellipse at 70% 40%,#0b2142 0%,#050d1c 55%,var(--void) 100%);border:1px solid #10243a;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.tunnel{position:absolute;inset:0;opacity:.55}
+.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+.vign{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.65) 100%)}
+.screen{position:absolute;inset:0;display:none}
+.screen.on{display:block;animation:boot .35s ease-out}
+@keyframes boot{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+
+/* header strip, like the garage title bar */
+.head{position:absolute;left:36px;right:36px;top:26px;height:40px;display:flex;align-items:center;gap:14px}
+.head .ttl{font:900 30px var(--hud);letter-spacing:.14em;color:transparent;-webkit-text-stroke:1.4px var(--ice);text-shadow:0 0 12px rgba(95,224,255,.35);margin:0}
+.head .bar{flex:1;height:22px;background:linear-gradient(90deg,rgba(44,159,196,.55),rgba(44,159,196,.15));border:1px solid var(--line);clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+.head .crumb{font:600 15px var(--ui);letter-spacing:.2em;color:var(--mute);text-transform:uppercase}
+.head .crumb b{color:var(--ice);font-weight:700}
+
+/* panels with cut corners */
+.panel{position:absolute;background:var(--panel);border:1px solid var(--line);clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
+.panel::before{content:"";position:absolute;left:0;top:0;width:22px;height:22px;border-top:2px solid var(--ice);border-left:2px solid var(--ice);transform:translate(-1px,-1px) skew(0)}
+.ptab{display:inline-block;font:700 15px var(--ui);letter-spacing:.18em;text-transform:uppercase;color:#e9f6fb;background:rgba(44,159,196,.35);border:1px solid var(--line);padding:3px 30px 3px 14px;clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+
+/* bottom description band + button hints */
+.band{position:absolute;left:36px;right:36px;bottom:58px;height:38px;display:flex;align-items:center;padding:0 18px;background:var(--panel-2);border:1px solid var(--line);font:500 19px var(--ui);letter-spacing:.04em;color:#e7f4fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band span{overflow:hidden;text-overflow:ellipsis}
+.band.bad{border-color:var(--mars);color:#ffd3c0}
+.foot{position:absolute;left:36px;right:36px;bottom:18px;height:28px;display:flex;align-items:center;gap:22px;font:700 14px var(--hud);letter-spacing:.12em;color:var(--ice)}
+.foot .fl{font:500 15px var(--ui);letter-spacing:.06em;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.foot .grow{flex:1}
+.hint{display:flex;align-items:center;gap:7px;flex:none}
+button.hint{font:700 14px var(--hud);letter-spacing:.12em;color:var(--ice)}
+button.hint:hover span{color:#fff}
+[data-hints]{display:contents}
+.gl{width:22px;height:22px;flex:none}
+
+/* ---------- title screen */
+.brand{position:absolute;left:52px;top:40px;display:flex;align-items:center;gap:14px}
+.brand img{width:64px;height:64px}
+.brand .bt{font:900 20px var(--hud);letter-spacing:.1em}
+.brand .ver{font:600 13px var(--ui);letter-spacing:.3em;color:var(--mute)}
+.menu{position:absolute;left:52px;top:144px;width:380px;display:flex;flex-direction:column;gap:8px}
+.mi{position:relative;height:60px;display:flex;align-items:center;gap:14px;padding:0 18px 0 24px;background:rgba(9,32,44,.45);border:1px solid var(--line-dim);clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background .12s;width:100%}
+.mi .k{font:900 21px var(--hud);letter-spacing:.14em;color:#cfe6f0}
+.mi .s{font:500 15px var(--ui);color:var(--mute);letter-spacing:.06em}
+.mi .num{font:700 12px var(--hud);color:var(--line);width:22px}
+.mi .tag{margin-left:auto;font:700 12px var(--ui);letter-spacing:.2em;padding:2px 8px;border:1px solid var(--mars);color:var(--mars)}
+.mi .tag.off{border-color:var(--mute);color:var(--mute)}
+.mi .tag.ok{border-color:var(--ok);color:var(--ok)}
+.mi .tag.warn{border-color:var(--amber);color:var(--amber)}
+.mi .tag:empty{display:none}
+.mi.sel{background:linear-gradient(90deg,rgba(63,180,255,.42),rgba(63,180,255,.08));border-color:var(--ice)}
+.mi.sel .k{color:#fff;text-shadow:0 0 10px rgba(95,224,255,.7)}
+.mi.sel::before{content:"";position:absolute;left:6px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:10px solid var(--amber)}
+.mi.dim{cursor:default}
+.mi.dim .k,.mi.dim.sel .k{color:#5f7a8a;text-shadow:none}
+.hero{position:absolute;left:480px;top:96px;right:36px;bottom:112px}
+.hero .logo{position:absolute;left:50%;top:6px;height:300px;filter:drop-shadow(0 10px 30px rgba(0,0,0,.6));transform:translateX(-50%)}
+.readout{position:absolute;left:40px;right:40px;bottom:0;height:190px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+.stat{padding:12px 18px}
+.stat table{width:100%;border-collapse:collapse;font:600 17px var(--ui);letter-spacing:.08em;text-transform:uppercase}
+.stat td{padding:2px 0;color:#bfe0ee;white-space:nowrap}
+.stat td:last-child{text-align:right;font-family:var(--hud);font-weight:700;font-size:14px;color:#fff}
+.stat td.ok{color:var(--ok)!important}
+.stat td.bad{color:var(--mars)!important}
+.stat td.warn{color:var(--amber)!important}
+.ready{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:16px 22px;gap:10px}
+.big{font:900 54px var(--hud);color:var(--cyan);letter-spacing:.02em;line-height:1;text-shadow:0 0 18px rgba(63,180,255,.45);white-space:nowrap}
+.big.word{font-size:30px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.big.word.long{font-size:20px}
+.big small{font:700 16px var(--hud);letter-spacing:.2em;margin-left:8px;color:var(--ice)}
+.pill{display:flex;align-items:center;gap:10px;font:700 15px var(--ui);letter-spacing:.22em;text-transform:uppercase;color:var(--ok)}
+.pill i{width:10px;height:10px;background:currentColor;box-shadow:0 0 10px currentColor;animation:blink 1.6s infinite}
+.pill.warn{color:var(--amber)}.pill.bad{color:var(--mars)}.pill.live{color:var(--ice)}
+@keyframes blink{50%{opacity:.25}}
+
+/* ---------- shared main-pane bits */
+.lead{position:absolute;left:52px;top:96px;width:360px}
+.lead h2{font:900 26px var(--hud);letter-spacing:.08em;margin:10px 0 10px;color:#fff}
+.lead p{font:500 17px/1.35 var(--ui);color:#a9c7d4;margin:0 0 12px;overflow-wrap:anywhere}
+.lead em{font-style:normal;color:var(--ice)}
+.rule{height:3px;width:120px;background:linear-gradient(90deg,var(--mars),transparent);margin-bottom:14px}
+.main{left:450px;top:96px;right:36px;bottom:112px}
+.label{font:700 13px var(--hud);letter-spacing:.24em;color:var(--ice);margin-bottom:10px;display:flex;justify-content:space-between}
+.label span{color:var(--mute)}
+.field{display:flex;gap:10px}
+.field .in{flex:1;min-width:0;height:42px;background:rgba(2,10,18,.8);border:1px solid var(--line);display:flex;align-items:center;padding:0 14px;font:600 17px var(--ui);color:#fff;letter-spacing:.04em}
+.field .in::placeholder{color:#55788a}
+.field .in.sel,.field .in:focus{border-color:var(--amber);outline:none}
+.btn{height:42px;display:inline-flex;align-items:center;justify-content:center;padding:0 26px;font:700 15px var(--hud);letter-spacing:.16em;color:#e6f6fc;background:rgba(44,159,196,.3);border:1px solid var(--line);clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);cursor:pointer;flex:none}
+.btn.primary{background:linear-gradient(90deg,var(--mars-2),var(--mars));border-color:var(--mars);color:#fff}
+.btn:hover{background:rgba(63,180,255,.45)}
+.btn.primary:hover{filter:brightness(1.12)}
+.btn.sel{background:rgba(63,180,255,.55);color:#fff;box-shadow:inset 0 0 0 2px var(--amber)}
+.btn.primary.sel{background:linear-gradient(90deg,var(--mars-2),var(--mars));box-shadow:inset 0 0 0 2px var(--amber);filter:brightness(1.15)}
+.btn[aria-disabled="true"]{opacity:.4;cursor:default}
+.row{display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid rgba(63,180,255,.14);width:100%}
+button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)}
+.row .nm{font:600 18px var(--ui);letter-spacing:.06em}
+.row .nt{font:500 14px var(--ui);color:var(--mute)}
+.chip{display:inline-block;margin-left:10px;padding:1px 7px;font:700 10px var(--hud);letter-spacing:.12em;color:var(--ice);border:1px solid var(--line);background:rgba(44,159,196,.18);vertical-align:2px}
+.nt.msg{font:500 15px/1.35 var(--ui);color:#a9c7d4;padding:10px 4px 0;overflow-wrap:anywhere}
+.sw{width:46px;height:22px;border:1px solid var(--line);position:relative;background:rgba(2,10,18,.8);flex:none}
+.sw i{position:absolute;top:3px;left:3px;width:18px;height:14px;background:#335466}
+.sw.on i{left:23px;background:var(--ice);box-shadow:0 0 8px var(--ice)}
+.dot{width:12px;height:12px;flex:none;border:1px solid var(--mute)}
+.done .dot{background:var(--ok);border-color:var(--ok);box-shadow:0 0 8px var(--ok)}
+.run .dot{background:var(--amber);border-color:var(--amber);animation:blink .8s infinite}
+.fail .dot{background:var(--mars);border-color:var(--mars);box-shadow:0 0 8px var(--mars)}
+.fail .right{color:var(--mars)}
+.wait{opacity:.5}
+.right{margin-left:auto;font:700 14px var(--hud);letter-spacing:.08em;color:#fff;white-space:nowrap}
+.actions{display:flex;justify-content:flex-end;gap:12px;margin-top:18px}
+
+/* ---------- build screen */
+.steps{position:absolute;left:52px;top:96px;width:370px;bottom:112px;padding:16px 14px}
+.step{display:flex;align-items:center;gap:12px;padding:7px 6px;font:600 16px var(--ui);letter-spacing:.06em}
+.step .n{font:700 12px var(--hud);color:var(--line);width:24px;flex:none}
+.step.done{color:#9fc6d6}.step.done .n{color:var(--ok)}
+.step.run{background:linear-gradient(90deg,rgba(63,180,255,.35),transparent);color:#fff}
+.step.run .n{color:var(--amber)}
+.step.wait{opacity:.45}
+.step.failed{background:linear-gradient(90deg,rgba(255,106,47,.3),transparent);color:#ffd3c0}
+.step.failed .n,.step.failed .r{color:var(--mars)}
+.step.stopped .n,.step.stopped .r{color:var(--amber)}
+.step .r{margin-left:auto;font:700 11px var(--hud);color:var(--mute);letter-spacing:.1em;white-space:nowrap}
+.gauge{position:absolute;left:0;top:0;bottom:0;width:30px}
+.bigpct{font:900 120px var(--hud);line-height:.9;color:var(--cyan);text-shadow:0 0 26px rgba(63,180,255,.5);letter-spacing:-.01em}
+.bigpct small{font:900 30px var(--hud);color:var(--ice);margin-left:6px}
+.bar{height:16px;border:1px solid var(--line);background:rgba(2,10,18,.8);position:relative;margin:14px 0 6px}
+.bar i{position:absolute;left:2px;top:2px;bottom:2px;max-width:calc(100% - 4px);background:repeating-linear-gradient(90deg,var(--cyan) 0 10px,transparent 10px 13px)}
+.sub{display:flex;justify-content:space-between;font:600 15px var(--ui);letter-spacing:.14em;color:var(--mute);text-transform:uppercase}
+.log{font:500 14px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#6fa6bd;background:rgba(2,10,18,.75);border:1px solid rgba(63,180,255,.2);padding:10px 14px;height:186px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.log div{white-space:pre;overflow:hidden;text-overflow:ellipsis;min-height:1.45em}
+
+/* ---------- settings */
+.setpanel{display:flex;flex-direction:column}
+.tabs{display:flex;gap:6px;align-items:center;margin-bottom:12px;flex:none}
+.tabs button.gl{width:34px}
+.tab{font:700 14px var(--hud);letter-spacing:.1em;padding:8px 14px;white-space:nowrap;color:var(--mute);border:1px solid var(--line-dim);clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);cursor:pointer}
+.tab.on{color:#021018;background:var(--ice);border-color:var(--ice)}
+.setrows{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.set{display:flex;align-items:center;width:100%;height:46px;padding:0 14px;border-bottom:1px solid rgba(63,180,255,.12);font:600 18px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:#cfe6f0}
+.set.sel{background:linear-gradient(90deg,rgba(63,180,255,.35),rgba(63,180,255,.04));color:#fff}
+.set.lock,button.row[aria-disabled="true"]{opacity:.55;cursor:default}
+.set .v{margin-left:auto;display:flex;align-items:center;gap:14px;font:700 15px var(--hud);letter-spacing:.1em;color:#fff;min-width:250px;justify-content:space-between}
+.set .arr{padding:8px 4px;display:flex}
+.set .arr.hide{visibility:hidden}
+.set .mod{width:6px;height:6px;background:var(--amber);margin-left:10px;flex:none}
+.tri{width:0;height:0;border:7px solid transparent}
+.tri.l{border-right:10px solid var(--amber);border-left:0}
+.tri.r{border-left:10px solid var(--amber);border-right:0}
+.set:not(.sel) .tri{opacity:.25}
+.sv{display:flex;align-items:center;gap:12px}
+.sbar{width:110px;height:10px;border:1px solid var(--line);background:rgba(2,10,18,.8);position:relative}
+.sbar i{position:absolute;left:1px;top:1px;bottom:1px;background:var(--cyan)}
+.press{color:var(--amber);animation:blink .8s infinite}
+.setpanel .actions{flex:none;margin-top:12px}
+.preview{position:absolute;right:36px;top:96px;width:300px;bottom:112px;padding:16px}
+.mini{height:150px;margin:8px 0 12px;border:1px solid var(--line);background:#050d1a;position:relative;overflow:hidden}
+.mini .uw{position:absolute;top:22px;bottom:22px;left:0;right:0;border-top:1px dashed var(--ice);border-bottom:1px dashed var(--ice);background:linear-gradient(180deg,#0e2a46,#1d1210)}
+.mini .uw.box{border:1px dashed var(--ice)}
+.mini span{position:absolute;font:700 10px var(--hud);letter-spacing:.14em;color:var(--amber)}
+.note{font:500 15px/1.35 var(--ui);color:#a9c7d4}
+.pv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(63,180,255,.14);font:600 12px var(--ui);letter-spacing:.2em;color:var(--mute)}
+.pv b{font:700 13px var(--hud);letter-spacing:.08em;color:#fff;text-transform:uppercase;text-align:right}
+.pvs{margin-top:14px}
+
+@media (prefers-reduced-motion:reduce){
+  .screen.on,.pill i,.run .dot,.press{animation:none}
+  .mi{transition:none}
+}
+</style>
+</head>
+<body>
+
+<div class="frame" id="frame"><div class="win">
+  <svg class="tunnel" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><linearGradient id="tl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d4fd8"/><stop offset="1" stop-color="#22c3ff"/></linearGradient></defs>
+    <polygon points="903.3,350.0 860.0,370.0 816.7,350.0 816.7,310.0 860.0,290.0 903.3,310.0" fill="none" stroke="url(#tl)" stroke-width="1.00" opacity="0.70"/>
+<polygon points="917.2,356.4 860.0,382.8 802.8,356.4 802.8,303.6 860.0,277.2 917.2,303.6" fill="none" stroke="url(#tl)" stroke-width="1.35" opacity="0.65"/>
+<polygon points="935.4,364.8 860.0,399.7 784.6,364.8 784.6,295.2 860.0,260.3 935.4,295.2" fill="none" stroke="url(#tl)" stroke-width="1.70" opacity="0.61"/>
+<polygon points="959.6,376.0 860.0,422.0 760.4,376.0 760.4,284.0 860.0,238.0 959.6,284.0" fill="none" stroke="url(#tl)" stroke-width="2.05" opacity="0.56"/>
+<polygon points="991.5,390.7 860.0,451.4 728.5,390.7 728.5,269.3 860.0,208.6 991.5,269.3" fill="none" stroke="url(#tl)" stroke-width="2.40" opacity="0.52"/>
+<polygon points="1033.5,410.1 860.0,490.3 686.5,410.1 686.5,249.9 860.0,169.7 1033.5,249.9" fill="none" stroke="url(#tl)" stroke-width="2.75" opacity="0.47"/>
+<polygon points="1089.1,435.8 860.0,541.6 630.9,435.8 630.9,224.2 860.0,118.4 1089.1,224.2" fill="none" stroke="url(#tl)" stroke-width="3.10" opacity="0.43"/>
+<polygon points="1162.4,469.7 860.0,609.3 557.6,469.7 557.6,190.3 860.0,50.7 1162.4,190.3" fill="none" stroke="url(#tl)" stroke-width="3.45" opacity="0.38"/>
+<polygon points="1259.1,514.3 860.0,698.7 460.9,514.3 460.9,145.7 860.0,-38.7 1259.1,145.7" fill="none" stroke="url(#tl)" stroke-width="3.80" opacity="0.34"/>
+<polygon points="1386.8,573.3 860.0,816.7 333.2,573.3 333.2,86.7 860.0,-156.7 1386.8,86.7" fill="none" stroke="url(#tl)" stroke-width="4.15" opacity="0.29"/>
+<polygon points="1555.4,651.2 860.0,972.4 164.6,651.2 164.6,8.8 860.0,-312.4 1555.4,8.8" fill="none" stroke="url(#tl)" stroke-width="4.50" opacity="0.25"/>
+<polygon points="1777.9,754.0 860.0,1178.0 -57.9,754.0 -57.9,-94.0 860.0,-518.0 1777.9,-94.0" fill="none" stroke="url(#tl)" stroke-width="4.85" opacity="0.20"/>
+<polygon points="2071.7,889.7 860.0,1449.3 -351.7,889.7 -351.7,-229.7 860.0,-789.3 2071.7,-229.7" fill="none" stroke="url(#tl)" stroke-width="5.20" opacity="0.16"/>
+<polygon points="2459.4,1068.7 860.0,1807.5 -739.4,1068.7 -739.4,-408.7 860.0,-1147.5 2459.4,-408.7" fill="none" stroke="url(#tl)" stroke-width="5.55" opacity="0.11"/>
+<line x1="860" y1="330" x2="3675" y2="1630" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="860" y2="2930" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="-1955" y2="1630" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="-1955" y2="-970" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="860" y2="-2270" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="3675" y2="-970" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+  </svg>
+
+  <!-- ================= TITLE ================= -->
+  <section class="screen" id="title" aria-label="Main menu">
+    <div class="brand"><img src="/icon.png" alt=""><div><div class="bt" id="t-code">DEIMOS</div><div class="ver" id="t-ver"></div></div></div>
+    <nav class="menu" aria-label="Main menu">
+      <button class="mi" data-nav data-act="play" id="t-play"><span class="num">01</span><span><span class="k" style="display:block">SORTIE</span><span class="s">Play the game</span></span></button>
+      <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s" id="t-asm-sub">Disc image and build</span></span></button>
+      <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Mods and textures</span></span><span class="tag" id="t-tag"></span></button>
+      <button class="mi" data-nav data-act="go" data-to="settings"><span class="num">04</span><span><span class="k" style="display:block">SYSTEM</span><span class="s">Display, graphics, controls</span></span></button>
+      <button class="mi" data-nav data-act="go" data-to="updates"><span class="num">05</span><span><span class="k" style="display:block">UPDATES</span><span class="s">GitHub releases &amp; version</span></span><span class="tag" id="t-utag"></span></button>
+      <button class="mi" data-nav data-act="exit"><span class="num">06</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
+    </nav>
+    <div class="hero">
+      <img class="logo" src="/patch.png" alt="Deimos, Nest Program mission patch">
+      <div class="readout">
+        <div class="panel stat" style="position:relative"><span class="ptab">Status</span>
+          <table id="t-stat"></table>
+        </div>
+        <div class="panel ready" style="position:relative">
+          <div class="pill" id="t-pill"><i></i><span></span></div>
+          <div class="big" id="t-big"></div>
+          <div class="note" id="t-note"></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><div class="fl" id="t-foot">Build from your own disc · nothing is downloaded</div><div class="grow"></div><span data-hints="x"></span></div>
+  </section>
+
+  <!-- ================= SETUP ================= -->
+  <section class="screen" id="setup" aria-label="Disc image">
+    <div class="head"><h1 class="ttl">ASSEMBLY</h1><div class="bar"></div><div class="crumb">Deimos / <b>Disc</b></div></div>
+    <div class="lead">
+      <span class="ptab">Disc image</span>
+      <h2>SELECT YOUR DISC</h2>
+      <div class="rule"></div>
+      <p>Choose the <em>ISO</em> you dumped from your own PlayStation 2 disc. Nothing is downloaded or sent anywhere.</p>
+      <p id="s-lead-note">The launcher turns the game's code into a native program on this PC. You only need to do this once.</p>
+    </div>
+    <div class="panel main" style="padding:24px 26px">
+      <div class="label"><label for="s-path">DISC IMAGE</label><span id="s-want"></span></div>
+      <div class="field"><input class="in" id="s-path" data-nav data-act="check" spellcheck="false" autocomplete="off" placeholder="Path to the .iso or .chd file"><button class="btn" data-nav data-act="check">CHECK</button><button class="btn" data-nav data-act="browse">BROWSE</button></div>
+      <div style="margin-top:8px" id="s-list"></div>
+      <div class="actions" id="s-act"></div>
+    </div>
+    <div class="foot"><div class="fl" id="s-foot">Stop any time, the next build picks up from the last finished step</div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
+  <!-- ================= BUILD ================= -->
+  <section class="screen" id="build" aria-label="Build">
+    <div class="head"><h1 class="ttl">ASSEMBLY</h1><div class="bar"></div><div class="crumb">Deimos / <b>Build</b></div></div>
+    <div class="panel steps">
+      <span class="ptab">Build steps</span>
+      <div style="height:10px"></div>
+      <div id="b-steps"></div>
+    </div>
+    <div class="panel main" style="left:450px;padding:22px 26px 22px 64px">
+      <svg class="gauge" viewBox="0 0 30 400" preserveAspectRatio="none" style="left:20px;top:22px;bottom:22px;height:calc(100% - 44px)" aria-hidden="true">
+        <rect x="6" y="2" width="16" height="396" fill="none" stroke="#3fb4ff" stroke-width="2"/>
+        <rect id="b-gauge" x="9" y="396" width="10" height="0" fill="#3fb4ff"/>
+      </svg>
+      <div class="label" id="b-label"></div>
+      <div class="bigpct" id="b-pct"></div>
+      <div class="bar" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="100" id="b-bar"><i></i></div>
+      <div class="sub"><span id="b-state"></span><span id="b-count"></span></div>
+      <div class="log" style="margin-top:14px" id="b-log" aria-label="Build log"></div>
+      <div class="actions" style="margin-top:12px" id="b-act"></div>
+    </div>
+    <div class="foot"><div class="fl" id="b-foot"></div><div class="grow"></div><span data-hints="o"></span></div>
+  </section>
+
+  <!-- ================= MODS ================= -->
+  <section class="screen" id="mods" aria-label="Mods and textures">
+    <div class="head"><h1 class="ttl">PARTS</h1><div class="bar"></div><div class="crumb">Deimos / <b>Mods</b></div></div>
+    <div class="lead">
+      <span class="ptab">Built-in &amp; custom mods</span>
+      <h2>MODS &amp; TEXTURES</h2>
+      <div class="rule"></div>
+      <p>The built-in <em>HD Texture Pack</em> upscales every game texture on the GPU with neural/edge-aware super-resolution, mipmaps and 16× anisotropic filtering — including custom AC paint schemes.</p>
+      <p>Press <em>Tab</em> in-game to compare HD and original textures live. Custom PCSX2 PNG/DDS packs override individual textures on top.</p>
+      <p id="m-where"></p>
+    </div>
+    <div class="panel main" style="padding:20px 26px;overflow-y:auto">
+      <div class="label">BUILT-IN MODS<span>GPU + FONTS</span></div>
+      <button class="row" data-nav data-act="hd" id="m-hd" role="switch"><span class="sw" id="m-hd-sw"><i></i></span><span><span class="nm" style="display:block">HD Texture Pack<span class="chip">BUILT-IN</span></span><span class="nt">Upscales all decoded textures on the GPU (no extra disc assets needed).</span></span><span class="right" id="m-hd-state"></span></button>
+      <button class="row" data-nav data-act="hdscale" id="m-hd-scale"><span class="nm">Upscale resolution</span><span class="nt" style="margin-left:10px">4× is sharpest; 2× uses less VRAM</span><span class="right" id="m-hd-scale-val"></span></button>
+      <button class="row" data-nav data-act="hf" id="m-hf" role="switch"><span class="sw" id="m-hf-sw"><i></i></span><span><span class="nm" style="display:block">HD UI Fonts<span class="chip">BUILT-IN</span></span><span class="nt">Replaces low-res PS2 menu, dialogue, and HUD fonts with custom HD typography.</span></span><span class="right" id="m-hf-state"></span></button>
+      <div class="label" style="margin-top:18px">CUSTOM TEXTURE PACK<span>PCSX2 FORMAT</span></div>
+      <button class="row" data-nav data-act="tp" id="m-tp" role="switch"><span class="sw" id="m-sw"><i></i></span><span><span class="nm" style="display:block">Use custom texture pack</span><span class="nt">Overrides built-in HD textures with PNG/DDS files in the pack folder.</span></span></button>
+      <div class="label" style="margin-top:14px"><label for="m-dir">PACK FOLDER</label></div>
+      <div class="field"><input class="in" id="m-dir" data-nav data-act="savedir" spellcheck="false" autocomplete="off"><button class="btn" data-nav data-act="savedir">SAVE</button></div>
+      <div class="nt msg">Leave it empty to use the "texture pack" folder beside the settings file.</div>
+      <div id="m-list" style="margin-top:6px"></div>
+      <div class="actions" style="margin-top:12px"><button class="btn" data-nav data-act="open" data-what="texture_pack">OPEN FOLDER</button></div>
+    </div>
+    <div class="foot"><div class="fl" id="m-foot"></div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section class="screen" id="settings" aria-label="Settings">
+    <div class="head"><h1 class="ttl">SYSTEM</h1><div class="bar"></div><div class="crumb">Deimos / <b>Settings</b></div></div>
+    <div class="panel main setpanel" style="left:36px;right:360px;padding:18px 22px">
+      <div class="tabs" role="tablist" id="g-tabs"></div>
+      <div class="setrows" id="g-rows"></div>
+      <div class="actions"><button class="btn" data-nav data-act="resettab" id="g-reset">RESET TAB</button></div>
+    </div>
+    <div class="panel preview" id="g-prev"></div>
+    <div class="foot"><div class="fl" id="g-foot"></div><div class="grow"></div><span data-hints="txo"></span></div>
+  </section>
+
+  <!-- ================= UPDATES ================= -->
+  <section class="screen" id="updates" aria-label="Updates">
+    <div class="head"><h1 class="ttl">UPDATES</h1><div class="bar"></div><div class="crumb">Deimos / <b>GitHub</b></div></div>
+    <div class="lead">
+      <span class="ptab">GitHub releases</span>
+      <h2>PORT UPDATES</h2>
+      <div class="rule"></div>
+      <p>Checks GitHub for newer Deimos releases and installs them in place when running a release build.</p>
+      <p>Updating replaces the port executable and keeps your disc setting, memory card, and texture packs untouched.</p>
+      <p id="u-meta"></p>
+    </div>
+    <div class="panel main" style="padding:24px 26px;display:flex;flex-direction:column">
+      <div class="label">RELEASE STATUS<span id="u-repo"></span></div>
+      <div id="u-list"></div>
+      <div id="u-body" style="margin-top:16px;flex:1;min-height:0;display:flex;flex-direction:column"></div>
+      <div class="actions" id="u-act"></div>
+    </div>
+    <div class="foot"><div class="fl">Toggle automatic checks in SYSTEM · Check for updates</div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
+  <div class="band" id="band" role="status" aria-live="polite"><span></span></div>
+  <div class="scan"></div><div class="vign"></div>
+</div></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const TOKEN = $('meta[name="affogato-token"]').content;
+const SCREENS = ["title", "setup", "build", "mods", "settings", "updates"];
+const LOCKED = "The game is running: settings are locked until it closes.";
+const GLYPH = {
+  ps: {
+    x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#5ab0ff" stroke-width="2.2"/></svg>',
+    o: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="#ff4b5c" stroke-width="2"/></svg>',
+    t: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M12 6.5l6 10H6z" fill="none" stroke="#3fe09a" stroke-width="2" stroke-linejoin="round"/></svg>',
+  },
+  circle: (lbl, col) => `<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><text x="12" y="16" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="11.5" fill="${col}">${lbl}</text></svg>`,
+  keycap: (lbl, w) => `<svg class="gl" style="width:${w}px" viewBox="0 0 ${w} 22" aria-hidden="true"><rect x="1" y="2" width="${w - 2}" height="19" rx="4" fill="#185c7a"/><rect x="1" y="1" width="${w - 2}" height="17" rx="4" fill="#0b1a28" stroke="#2c9fc4"/><text x="${w / 2}" y="13.2" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9.5" fill="#d6ecf5">${lbl}</text></svg>`,
+  shoulder: (n, isKey) => isKey
+    ? GLYPH.keycap(n, 34)
+    : `<svg class="gl" style="width:34px" viewBox="0 0 34 22" aria-hidden="true"><rect x="1" y="3" width="32" height="16" rx="6" fill="#0b1a28" stroke="#2c9fc4"/><text x="17" y="15.5" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9" fill="#d6ecf5">${n}</text></svg>`,
+};
+const HINT_STYLES = {
+  playstation: {x: GLYPH.ps.x, o: GLYPH.ps.o, t: GLYPH.ps.t, l: "L1", r: "R1"},
+  xbox: {x: GLYPH.circle("A", "#5ce060"), o: GLYPH.circle("B", "#f85c5c"), t: GLYPH.circle("Y", "#f8d648"), l: "LB", r: "RB"},
+  switch: {x: GLYPH.circle("B", "#f6faff"), o: GLYPH.circle("A", "#f6faff"), t: GLYPH.circle("X", "#f6faff"), l: "L", r: "R"},
+  keyboard: {x: GLYPH.keycap("ENTER", 52), o: GLYPH.keycap("ESC", 38), t: GLYPH.keycap("DEL", 38), l: "Q", r: "E"},
+};
+let lastInputKind = null, lastPadStyle = null;
+function detectGamepadStyle(id) {
+  const s = String(id || "").toLowerCase();
+  if (/nintendo|switch|joy-?con|pro controller|ns pro|pokken|gamecube|wii/.test(s)) return "switch";
+  if (/playstation|dualshock|dualsense|sony|ps[1-5]|054c/.test(s)) return "playstation";
+  if (/xbox|x-box|xinput|microsoft|045e/.test(s)) return "xbox";
+  return "xbox";
+}
+function connectedPadStyle() {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gps) if (gp) return detectGamepadStyle(gp.id);
+  return null;
+}
+function promptStyle() {
+  const r = S ? findRow("button_prompts") : null;
+  const mode = String((r ? val(r) : S?.settings?.values?.button_prompts) || "auto").toLowerCase();
+  if (mode === "playstation" || mode === "ps" || mode === "ps2" || mode === "dualshock") return "playstation";
+  if (mode === "xbox") return "xbox";
+  if (mode === "switch" || mode === "nintendo") return "switch";
+  if (mode === "keyboard" || mode === "kb" || mode === "kbm") return "keyboard";
+  if (lastInputKind === "keyboard") return "keyboard";
+  const pad = connectedPadStyle();
+  if (lastInputKind === "gamepad") return lastPadStyle || pad || "xbox";
+  return pad || "keyboard";
+}
+// The foot hints: SELECT is a pad/keyboard hint; BACK and DEFAULT are also buttons for the mouse.
+function renderHints() {
+  const st = HINT_STYLES[promptStyle()] || HINT_STYLES.playstation;
+  $$("[data-hints]").forEach(el => setHTML(el, [...el.dataset.hints].map(h =>
+    h === "x" ? `<div class="hint">${st.x}<span>SELECT</span></div>`
+    : h === "o" ? `<button class="hint" tabindex="-1" data-act="back">${st.o}<span>BACK</span></button>`
+    : `<button class="hint" tabindex="-1" data-act="default">${st.t}<span>DEFAULT</span></button>`).join("")));
+}
+
+let S = null;                  // the last GET /api/state
+let screen = "title", tab = 0, binding = null, flashMsg = null, flashTimer = 0, lost = null, exited = false;
+const sel = {title: 0, setup: 0, build: 0, mods: 0, settings: 0, updates: 0};
+const dirty = {path: false, dir: false};
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pad2 = n => String(n).padStart(2, "0");
+const mmss = s => `${pad2(Math.floor(s / 60))}:${pad2(Math.floor(s % 60))}`;
+function setHTML(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+// ---------------------------------------------------------------- the API
+async function api(path, body) {
+  const post = body !== undefined;
+  const r = await fetch("/api/" + path, {
+    method: post ? "POST" : "GET", cache: "no-store",
+    headers: post ? {"X-Affogato-Token": TOKEN, "Content-Type": "application/json"} : {"X-Affogato-Token": TOKEN},
+    body: post ? JSON.stringify(body) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error(j.error || `The launcher answered with error ${r.status}.`);
+  return j;
+}
+async function post(path, body = {}) {
+  try { return await api(path, body); } catch (e) { flash(e instanceof TypeError ? "Can't reach the launcher." : e.message, true); return null; }
+}
+function flash(text, bad = false, ms = 6000) {
+  flashMsg = {text, bad};
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flashMsg = null; render(); }, ms);
+  render();
+}
+async function poll() {
+  if (exited) return;
+  try { S = await api("state"); lost = null; }
+  catch (e) { lost = e instanceof TypeError ? "Lost the launcher. Start it again with python launcher/affogato.py." : e.message; }
+  render();
+  setTimeout(poll, S && (S.build.running || S.update?.busy) ? 500 : 1000);
+}
+
+// ---------------------------------------------------------------- the catalog
+const shownRow = r => !r.platforms || r.platforms.includes(S.platform);
+const allRows = () => S.catalog.tabs.flatMap(t => t.rows);
+const findRow = k => allRows().find(r => r.key === k && shownRow(r));
+const val = r => S.settings.values[r.key] ?? r.default;
+const isOn = v => ["on", "1", "true", "yes"].includes(v);     // the engine's SettingOn()
+function vlabel(r, v = val(r)) {
+  if (r.kind === "choice") { const i = r.values.indexOf(v); return i < 0 ? v : (r.labels?.[i] ?? v); }
+  if (r.kind === "slider") return `${v}${r.unit || ""}`;
+  return v || "NONE";
+}
+const tabs = () => S.catalog.tabs.map(t => ({...t, rows: t.rows.filter(r => shownRow(r) && r.screen !== "mods" && r.kind !== "path")})).filter(t => t.rows.length);
+const curTab = () => { const t = tabs(); tab = Math.max(0, Math.min(tab, t.length - 1)); return t[tab]; };
+
+// ---------------------------------------------------------------- what to do next
+const DISC_WORD = {verified: "VERIFIED", bad_hash: "BAD DUMP", missing: "NOT SET", not_found: "NOT FOUND", wrong_disc: "WRONG DISC", unreadable: "UNREADABLE"};
+const isRelease = () => S && S.mode === "release";
+function buildPhase(b) {
+  if (b.running) return "running";
+  if (b.error) return "failed";
+  if (b.steps.some(s => s.status === "stopped")) return "stopped";
+  if (b.steps.length && b.steps.every(s => s.status === "done")) return "done";
+  return b.steps.some(s => s.status === "done") ? "partial" : "idle";
+}
+function nextStep() {        // one plain sentence for the title screen's band
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  if (S.game_running) return {text: "The game is running. Settings are locked until it closes."};
+  if (ph === "running") return {text: `Building the port: ${b.steps[b.current]?.name ?? "working"}.`};
+  if (d.status === "missing") return {text: "Choose your disc image in ASSEMBLY to get started."};
+  if (d.status !== "verified") return {text: d.message || "The disc image can't be used. Choose it again in ASSEMBLY.", bad: true};
+  if (isRelease()) {
+    if (!b.exists) return {text: "The game executable is missing from this release folder.", bad: true};
+    return {text: "Ready for sortie. Your disc image is verified."};
+  }
+  if (ph === "failed") return {text: "The last build failed. Open ASSEMBLY to see the log and try again.", bad: true};
+  if (!b.exists) return {text: "The disc checks out. Build the port in ASSEMBLY."};
+  return {text: "Ready for sortie. The port is built and the disc is verified."};
+}
+function bandFor() {
+  if (flashMsg) return flashMsg;
+  if (exited) return {text: "The launcher has closed. You can close this window."};
+  if (lost) return {text: lost, bad: true};
+  if (!S) return {text: "Connecting to the launcher."};
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  if (screen === "title") return nextStep();
+  if (screen === "setup") {
+    if (ph === "running") return {text: "A build is running. Open it with VIEW BUILD."};
+    if (S.game_running) return {text: isRelease() ? "The game is running. Close it before changing the disc." : "The game is running. Close it to build again."};
+    if (d.status === "missing") return {text: "Choose the disc image, then check it."};
+    if (d.status !== "verified") return {text: d.message || "The disc image can't be used.", bad: true};
+    if (isRelease()) return {text: b.exists ? "The disc checks out. Return to the main menu to play." : "The game executable is missing from this release folder.", bad: !b.exists};
+    return {text: b.exists ? "The disc checks out and the port is built."
+      : ph === "partial" || ph === "stopped" ? "The disc checks out. Resume the build from the last finished step."
+      : "The disc checks out. Start the build to make the native port."};
+  }
+  if (screen === "build") {
+    if (ph === "running") return {text: "Building the port. Stop any time, the next build resumes from the last finished step."};
+    if (ph === "failed") return {text: b.error, bad: true};
+    if (ph === "stopped") return {text: "The build was stopped. Resume picks up from the last finished step."};
+    if (ph === "done") return {text: "Ready for sortie. The native build is in place."};
+    if (d.status !== "verified") return {text: "Check your disc image first, then start the build."};
+    return {text: "Start the build when you're ready."};
+  }
+  if (screen === "updates") {
+    const u = S.update;
+    return {text: u.message || "Press CHECK NOW to check GitHub for updates.", bad: u.status === "error"};
+  }
+  if (S.settings.locked) return {text: LOCKED};
+  if (screen === "mods") return {text: "Texture pack changes apply the next time the game starts."};
+  const r = selRow();
+  if (!r) return {text: ""};
+  if (binding === r.key) return {text: `Press the key for ${r.label}. Esc cancels.`};
+  if (r.kind === "choice") return {text: `${r.label}: ${(r.labels || r.values).join(", ")}.`};
+  if (r.kind === "slider") return {text: `${r.label}: ${r.min} to ${r.max}${r.unit || ""}.`};
+  return {text: `${r.label}: press Enter, then the key to use.`};
+}
+
+// ---------------------------------------------------------------- rendering
+function render() {
+  renderHints();
+  if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, mods: renderMods, settings: renderSettings, updates: renderUpdates})[screen]();
+  const band = bandFor(), el = $("#band");
+  el.classList.toggle("bad", !!band.bad);
+  setText(el.firstChild, band.text);
+  el.title = band.text;
+  applySel(false);
+}
+
+function renderTitle() {
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  setText($("#t-code"), S.game.codename);
+  setText($("#t-ver"), `AC2 RECOMP · v${S.game.version}`);
+  const play = $("#t-play");
+  play.classList.toggle("dim", !S.ready);
+  play.setAttribute("aria-disabled", String(!S.ready));
+  const hd = findRow("hd_textures"), hdOn = hd ? isOn(val(hd)) : true;
+  const hdSc = findRow("hd_texture_scale"), hdScale = hdSc ? val(hdSc).toUpperCase() : "4X";
+  const hf = findRow("hd_fonts"), hfOn = hf ? isOn(val(hf)) : true;
+  const tp = findRow("texture_pack"), tpOn = tp ? isOn(val(tp)) : true;
+  const tag = $("#t-tag");
+  setText(tag, hdOn ? `HD ${hdScale}` : (hfOn ? "HD FONT" : (tpOn && S.texture_pack.files > 0 ? "PACK" : "OFF")));
+  tag.classList.toggle("off", !hdOn && !hfOn && !(tpOn && S.texture_pack.files > 0));
+
+  const u = S.update, utag = $("#t-utag");
+  let utext = "", ucls = "tag";
+  if (u) {
+    if (u.status === "checking") { utext = "CHECKING"; ucls = "tag warn"; }
+    else if (u.busy) { utext = "UPDATING"; ucls = "tag warn"; }
+    else if (u.status === "available" && u.latest_version) { utext = `v${u.latest_version.toUpperCase()}`; ucls = "tag"; }
+    else if (u.status === "up_to_date" || u.status === "installed") { utext = "LATEST"; ucls = "tag ok"; }
+  }
+  setText(utag, utext);
+  utag.className = ucls;
+
+  const rel = isRelease();
+  setText($("#t-asm-sub"), rel ? "Disc image setup" : "Disc image and build");
+  setText($("#t-foot"), rel ? "Requires your own disc image · no game assets included" : "Build from your own disc · nothing is downloaded");
+  const updAvail = u && u.status === "available" && u.latest_version;
+  const buildWord = updAvail && !b.running
+    ? [`v${u.latest_version} AVAIL`, "warn"]
+    : rel
+      ? (b.exists ? [`v${S.game.version} READY`, "ok"] : ["MISSING", "bad"])
+      : (b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"]);
+  setHTML($("#t-stat"),
+    `<tr><td>Disc image</td><td class="${d.status === "verified" ? "ok" : d.status === "missing" ? "warn" : "bad"}">${DISC_WORD[d.status] || esc(d.status)}</td></tr>` +
+    `<tr><td>Region</td><td>${esc(d.region || "—")}</td></tr>` +
+    `<tr><td>Native build</td><td class="${buildWord[1]}">${esc(buildWord[0])}</td></tr>` +
+    `<tr><td>Renderer</td><td>VULKAN</td></tr>`);
+
+  const pill = S.game_running ? ["Game running", "live"] : b.running ? ["Building", "warn"] : S.ready ? ["System ready", ""] : d.status !== "verified" ? ["Disc needed", "bad"] : [rel ? "Binary missing" : "Build needed", rel ? "bad" : "warn"];
+  const p = $("#t-pill");
+  p.className = "pill " + pill[1];
+  setText(p.lastChild, pill[0]);
+
+  const fr = findRow("frame_rate"), res = findRow("resolution");
+  let big = "";
+  if (fr) {
+    const v = val(fr);
+    big = /^\d+$/.test(v) ? `${esc(v)}<small>FPS</small>` : `${esc(vlabel(fr).toUpperCase())}<small>FPS</small>`;
+    $("#t-big").classList.toggle("word", !/^\d+$/.test(v));
+  } else if (res) {
+    big = esc(vlabel(res).toUpperCase());
+    $("#t-big").classList.add("word");
+    $("#t-big").classList.toggle("long", big.length > 10);
+  }
+  setHTML($("#t-big"), big);
+  const asp = findRow("aspect"), fs = findRow("fullscreen"), hdr = findRow("hdr");
+  setText($("#t-note"), [res && vlabel(res), asp && vlabel(asp), fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed"), hdr && isOn(val(hdr)) && "HDR"].filter(Boolean).join(" · "));
+}
+
+function buildActions(b, d) {     // [label, from, primary] for SETUP and BUILD
+  const ph = buildPhase(b);
+  if (ph === "partial" || ph === "stopped" || ph === "failed") return [["REBUILD ALL", "start", false], [ph === "failed" ? "RETRY" : "RESUME BUILD", "resume", true]];
+  if (ph === "done") return [["REBUILD ALL", "start", true]];
+  return [["START BUILD", "start", true]];
+}
+function buildButtons(b, d) {
+  const off = d.status !== "verified" || S.game_running;
+  return buildActions(b, d).map(([label, from, primary]) =>
+    `<button class="btn${primary ? " primary" : ""}" data-nav data-act="build" data-from="${from}" aria-disabled="${off}">${label}</button>`).join("");
+}
+
+function renderSetup() {
+  const d = S.disc, b = S.build, rel = isRelease();
+  setText($("#s-want"), `${S.game.title.toUpperCase()} · ${S.game.executable}`);
+  setText($("#s-lead-note"), rel
+    ? "The port reads all game data directly from your disc image. Your choice is saved in pc_settings.ini."
+    : "The launcher turns the game's code into a native program on this PC. You only need to do this once.");
+  setText($("#s-foot"), rel
+    ? "The disc path is saved in pc_settings.ini beside the executable"
+    : "Stop any time, the next build picks up from the last finished step");
+  const inp = $("#s-path");
+  if (document.activeElement !== inp && !dirty.path && inp.value !== (d.path || "")) { inp.value = d.path || ""; inp.scrollLeft = inp.scrollWidth; }     // (the file name in view)
+  const exe = S.game.executable.toUpperCase();
+  const size = d.size != null ? `${(d.size / 1e9).toFixed(2)} GB` : d.status === "not_found" ? "NOT FOUND" : "—";
+  const found = d.size != null ? "done" : d.status === "not_found" ? "fail" : "wait";
+  const boot = !d.boot ? "wait" : d.boot.toUpperCase() === exe ? "done" : "fail";
+  const reg = !d.region ? "wait" : boot === "done" ? "done" : "";
+  const hashRow = d.sha256
+    ? `<div class="row ${d.status === "verified" ? "done" : "fail"}"><div class="dot"></div><div class="nm">Executable checksum (SHA-256)</div><div class="right">${esc(d.sha256.slice(0, 12))}…</div></div>`
+    : "";
+  setHTML($("#s-list"),
+    `<div class="row ${found}"><div class="dot"></div><div class="nm">Disc image found</div><div class="right">${esc(size)}</div></div>` +
+    `<div class="row ${boot}"><div class="dot"></div><div class="nm">PlayStation 2 boot executable</div><div class="right">${esc(d.boot || "—")}</div></div>` +
+    `<div class="row ${reg}"><div class="dot"></div><div class="nm">Region</div><div class="right">${esc(d.region || "—")}</div></div>` +
+    hashRow +
+    (d.message ? `<div class="nt msg">${esc(d.message)}</div>` : ""));
+  const act = rel
+    ? (d.status === "verified" && b.exists ? `<button class="btn primary" data-nav data-act="go" data-to="title">READY FOR SORTIE</button>` : "")
+    : (b.running ? `<button class="btn primary" data-nav data-act="go" data-to="build">VIEW BUILD</button>` : buildButtons(b, d));
+  setHTML($("#s-act"), act);
+}
+
+function renderBuild() {
+  const b = S.build, d = S.disc, ph = buildPhase(b), n = b.steps.length;
+  const R = {done: s => s.seconds != null ? mmss(s.seconds) : "DONE", running: s => s.seconds != null ? mmss(s.seconds) : "RUN",
+             waiting: () => "—", failed: () => "FAILED", stopped: () => "STOPPED"};
+  const C = {done: "done", running: "run", waiting: "wait", failed: "failed", stopped: "stopped"};
+  setHTML($("#b-steps"), b.steps.map((s, i) =>
+    `<div class="step ${C[s.status] || ""}"><span class="n">${pad2(i + 1)}</span>${esc(s.name)}<span class="r">${(R[s.status] || (() => ""))(s)}</span></div>`).join(""));
+  const cur = b.current != null ? b.steps[b.current] : null;
+  setText($("#b-label"), ph === "running" && cur ? `${cur.name.toUpperCase()} · STEP ${pad2(b.current + 1)} OF ${pad2(n)}`
+    : {failed: "BUILD FAILED", stopped: "BUILD STOPPED", done: "BUILD COMPLETE", partial: "BUILD PAUSED", idle: "NOT STARTED"}[ph]);
+  const pct = Math.max(0, Math.min(100, b.percent | 0));
+  setHTML($("#b-pct"), `${pct}<small>%</small>`);
+  $("#b-bar i").style.width = pct + "%";
+  $("#b-bar").setAttribute("aria-valuenow", pct);
+  const g = $("#b-gauge"), h = 394 * pct / 100;
+  g.setAttribute("y", 396 - h); g.setAttribute("height", h);
+  setText($("#b-state"), {running: "Running", failed: "Failed", stopped: "Stopped", done: "Done", partial: "Paused", idle: "Waiting"}[ph]);
+  setText($("#b-count"), `${b.steps.filter(s => s.status === "done").length} of ${n} steps done`);
+  setHTML($("#b-log"), b.log.slice(-8).map(l => `<div>${esc(l) || " "}</div>`).join(""));
+  let act;
+  if (ph === "running") act = `<button class="btn" data-nav data-act="stop">STOP</button>`;
+  else if (ph === "done") act = `<button class="btn" data-nav data-act="open" data-what="build_log">OPEN LOG</button><button class="btn primary" data-nav data-act="go" data-to="title">READY FOR SORTIE</button>`;
+  else if (ph === "idle" && d.status !== "verified") act = `<button class="btn primary" data-nav data-act="go" data-to="setup">DISC SETUP</button>`;
+  else act = (ph === "idle" ? "" : `<button class="btn" data-nav data-act="open" data-what="build_log">OPEN LOG</button>`) + buildButtons(b, d);
+  setHTML($("#b-act"), act);
+  setText($("#b-foot"), b.elapsed != null ? `Elapsed ${mmss(b.elapsed)}`
+    : b.built_at ? `Built ${new Date(b.built_at * 1000).toLocaleString()}` : `Log: ${b.log_path}`);
+}
+
+function renderMods() {
+  const tp = S.texture_pack, tpRow = findRow("texture_pack"), dirRow = allRows().find(r => r.kind === "path" && r.screen === "mods" && shownRow(r));
+  const hdRow = findRow("hd_textures"), hdScaleRow = findRow("hd_texture_scale"), hfRow = findRow("hd_fonts");
+  const hdOn = hdRow ? isOn(val(hdRow)) : true;
+  const hdScale = hdScaleRow ? val(hdScaleRow).toUpperCase() : "4X";
+  const hfOn = hfRow ? isOn(val(hfRow)) : true;
+  const hdEl = $("#m-hd"), hdScaleEl = $("#m-hd-scale"), hfEl = $("#m-hf");
+  hdEl.hidden = !hdRow;
+  if (hdRow) {
+    $("#m-hd-sw").classList.toggle("on", hdOn);
+    hdEl.setAttribute("aria-checked", String(hdOn));
+    hdEl.setAttribute("aria-disabled", String(S.settings.locked));
+    setText($("#m-hd-state"), hdOn ? `${hdScale} ON` : "OFF");
+  }
+  hdScaleEl.hidden = !hdScaleRow;
+  if (hdScaleRow) {
+    hdScaleEl.classList.toggle("wait", !hdOn);
+    hdScaleEl.setAttribute("aria-disabled", String(S.settings.locked || !hdOn));
+    setText($("#m-hd-scale-val"), hdScale);
+  }
+  hfEl.hidden = !hfRow;
+  if (hfRow) {
+    $("#m-hf-sw").classList.toggle("on", hfOn);
+    hfEl.setAttribute("aria-checked", String(hfOn));
+    hfEl.setAttribute("aria-disabled", String(S.settings.locked));
+    setText($("#m-hf-state"), hfOn ? "ON" : "OFF");
+  }
+  setText($("#m-where"), tp.exists ? `${tp.files} custom pack file${tp.files === 1 ? "" : "s"} found.` : "No custom pack folder yet. OPEN FOLDER creates it.");
+  const t = $("#m-tp");
+  t.hidden = !tpRow;
+  if (tpRow) {
+    const on = isOn(val(tpRow));
+    $("#m-sw").classList.toggle("on", on);
+    t.setAttribute("aria-checked", String(on));
+    t.setAttribute("aria-disabled", String(S.settings.locked));
+  }
+  const inp = $("#m-dir");
+  inp.closest(".field").hidden = inp.closest(".field").nextElementSibling.hidden = inp.closest(".field").previousElementSibling.hidden = !dirRow;
+  if (dirRow) {
+    if (document.activeElement !== inp && !dirty.dir) inp.value = S.settings.values[dirRow.key] ?? "";
+    inp.placeholder = tp.dir;
+    inp.disabled = S.settings.locked;
+    inp.nextElementSibling.setAttribute("aria-disabled", String(S.settings.locked));
+  }
+  setHTML($("#m-list"), `<div class="row ${tp.exists ? "done" : "wait"}"><div class="dot"></div><div class="nm" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(tp.dir)}">${esc(tp.dir)}</div><div class="right">${tp.exists ? `${tp.files} FILE${tp.files === 1 ? "" : "S"}` : "NOT FOUND"}</div></div>`);
+  const hdLabel = hdOn ? `Built-in HD Texture Pack (${hdScale}) active` : "Built-in HD Texture Pack off";
+  setText($("#m-foot"), tp.exists && tp.files > 0 ? `${hdLabel} · ${tp.files} custom file${tp.files === 1 ? "" : "s"}` : hdLabel);
+}
+
+function renderUpdates() {
+  const u = S.update || {};
+  setText($("#u-repo"), (u.repo || "").toUpperCase());
+  setHTML($("#u-meta"),
+    `<em>Repository:</em> ${esc(u.repo || "Not configured")}<br>` +
+    `Package: ${esc(u.package_label || "—")}`);
+
+  let latestCls = "wait", latestTxt = "NOT CHECKED";
+  if (u.status === "checking") { latestCls = "run"; latestTxt = "CHECKING…"; }
+  else if (u.status === "error") { latestCls = "fail"; latestTxt = "CHECK FAILED"; }
+  else if (u.status === "available" && u.latest_version) { latestCls = "run"; latestTxt = `v${u.latest_version} AVAILABLE`; }
+  else if (u.status === "installed" && u.latest_version) { latestCls = "done"; latestTxt = `v${u.latest_version} INSTALLED`; }
+  else if (u.status === "up_to_date") { latestCls = "done"; latestTxt = u.latest_version ? `v${u.latest_version} (UP TO DATE)` : "NO RELEASES"; }
+  else if (u.busy && u.latest_version) { latestCls = "run"; latestTxt = `v${u.latest_version} UPDATING`; }
+
+  let pkgCls = "wait", pkgTxt = "—";
+  if (u.asset_name) {
+    pkgCls = u.can_install ? "done" : "run";
+    const mb = u.asset_size ? ` (${(u.asset_size / 1e6).toFixed(1)} MB)` : "";
+    pkgTxt = `${u.asset_name}${mb}`;
+  } else if (u.latest_version) {
+    pkgCls = "fail";
+    pkgTxt = "NONE FOR THIS PLATFORM";
+  }
+
+  setHTML($("#u-list"),
+    `<div class="row done"><div class="dot"></div><div class="nm">Installed version</div><div class="right">v${esc(u.current_version || S.game.version)}</div></div>` +
+    `<div class="row ${latestCls}"><div class="dot"></div><div class="nm">Latest GitHub release</div><div class="right">${esc(latestTxt)}</div></div>` +
+    `<div class="row ${pkgCls}"><div class="dot"></div><div class="nm">Release package</div><div class="right">${esc(pkgTxt)}</div></div>`);
+
+  let bodyHtml = "";
+  if (u.busy && u.status !== "checking") {
+    const pct = u.status === "downloading"
+      ? (u.total > 0 ? Math.max(0, Math.min(100, Math.round(100 * u.downloaded / u.total))) : 0)
+      : 100;
+    bodyHtml =
+      `<div class="label">INSTALLING UPDATE<span>${esc((u.status || "").toUpperCase())}</span></div>` +
+      `<div style="display:flex;align-items:baseline;gap:18px"><div class="bigpct" style="font-size:52px">${pct}<small style="font-size:20px">%</small></div><div class="note">${esc(u.message)}</div></div>` +
+      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      `<div class="nt msg">The download is verified with SHA-256 before replacing any files.</div>`;
+  } else if (u.status === "error") {
+    bodyHtml =
+      `<div class="label">ERROR DETAILS</div>` +
+      `<div class="log" style="flex:1;justify-content:flex-start;color:#ffd3c0"><div>${esc(u.error || u.message)}</div></div>`;
+  } else {
+    const notes = (u.notes && u.notes.length)
+      ? u.notes.map(l => `<div>${esc(l)}</div>`).join("")
+      : `<div>${esc(u.status === "checking" ? "Contacting api.github.com…" : (u.install_block_reason && u.status === "available" ? u.install_block_reason : "Press CHECK NOW to query GitHub Releases, or OPEN RELEASES to view them in your browser."))}</div>`;
+    bodyHtml =
+      `<div class="label">RELEASE NOTES</div>` +
+      `<div class="log" style="flex:1;justify-content:flex-start">${notes}</div>`;
+  }
+  setHTML($("#u-body"), bodyHtml);
+
+  let actHtml = "";
+  if (u.busy && u.status !== "checking") {
+    actHtml = `<button class="btn" data-nav data-act="updateCancel">CANCEL</button>`;
+  } else if (u.status === "available" && u.can_install && !S.game_running) {
+    actHtml =
+      `<button class="btn" data-nav data-act="updateCheck">CHECK AGAIN</button>` +
+      `<button class="btn" data-nav data-act="updateOpen">OPEN RELEASE</button>` +
+      `<button class="btn primary" data-nav data-act="updateInstall">UPDATE NOW</button>`;
+  } else {
+    const primaryCheck = u.status === "idle" || u.status === "error";
+    actHtml =
+      `<button class="btn${primaryCheck ? " primary" : ""}" data-nav data-act="updateCheck" aria-disabled="${u.status === "checking"}">${u.status === "checking" ? "CHECKING…" : "CHECK NOW"}</button>` +
+      `<button class="btn" data-nav data-act="updateOpen">${u.latest_version ? "OPEN RELEASE" : "OPEN RELEASES"}</button>`;
+  }
+  setHTML($("#u-act"), actHtml);
+}
+
+function selRow() {
+  const el = $$("[data-nav]", $("#settings"))[sel.settings];
+  return el && el.dataset.key ? findRow(el.dataset.key) : null;
+}
+function rowHTML(r, locked) {
+  const v = val(r), changed = r.key in S.settings.values && S.settings.values[r.key] !== r.default;
+  const arr = (d, hide) => `<span class="arr${hide ? " hide" : ""}" data-act="step" data-d="${d}" aria-hidden="true"><i class="tri ${d < 0 ? "l" : "r"}"></i></span>`;
+  let mid;
+  if (r.kind === "slider") {
+    const pct = Math.max(0, Math.min(100, ((+v - r.min) / (r.max - r.min)) * 100)) || 0;
+    mid = `<span class="sv"><span class="sbar"><i style="width:${pct.toFixed(1)}%"></i></span><span>${esc(v)}${esc(r.unit || "")}</span></span>`;
+  } else if (r.kind === "key") {
+    mid = binding === r.key ? `<span class="press">PRESS A KEY</span>` : `<span>${esc(v || "NONE")}</span>`;
+  } else mid = `<span>${esc(vlabel(r))}</span>`;
+  const isKey = r.kind === "key";
+  return `<button class="set${locked ? " lock" : ""}" data-nav data-act="row" data-key="${esc(r.key)}" aria-disabled="${locked}" ` +
+    `aria-label="${esc(`${r.label}: ${binding === r.key ? "press a key" : vlabel(r)}`)}">` +
+    `<span>${esc(r.label)}</span>${changed ? '<span class="mod" title="Changed from the default"></span>' : ""}` +
+    `<span class="v">${arr(-1, isKey)}${mid}${arr(1, isKey)}</span></button>`;
+}
+function renderSettings() {
+  const ts = tabs(), t = curTab(), locked = S.settings.locked, ps = promptStyle(), st = HINT_STYLES[ps] || HINT_STYLES.playstation;
+  setHTML($("#g-tabs"),
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="-1" aria-label="Previous tab">${GLYPH.shoulder(st.l, ps === "keyboard")}</button>` +
+    ts.map((x, i) => `<button class="tab${i === tab ? " on" : ""}" role="tab" tabindex="-1" aria-selected="${i === tab}" data-act="tabto" data-i="${i}">${esc(x.title)}</button>`).join("") +
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="1" aria-label="Next tab">${GLYPH.shoulder(st.r, ps === "keyboard")}</button>`);
+  setHTML($("#g-rows"), t ? t.rows.map(r => rowHTML(r, locked)).join("") : "");
+  $("#g-reset").setAttribute("aria-disabled", String(locked));
+  const sp = S.settings.path;       // (the end of the path is the useful part: pc_settings.ini)
+  setText($("#g-foot"), `Saved to ${sp.length > 60 ? "…" + sp.slice(-57) : sp}`);
+  $("#g-foot").title = sp;
+  const r = selRow();
+  let pv = "";
+  if (r) {
+    pv = `<span class="ptab">${esc(r.label)}</span>`;
+    if (r.key === "aspect") pv += aspectMini(val(r), vlabel(r));
+    else pv += `<div style="height:14px"></div>`;
+    pv += `<div class="note">${esc(r.help || "")}</div><div class="pvs">` +
+      `<div class="pv"><span>NOW</span><b>${esc(binding === r.key ? "press a key" : vlabel(r))}</b></div>` +
+      `<div class="pv"><span>DEFAULT</span><b>${esc(vlabel(r, r.default))}</b></div></div>`;
+    if (r.kind === "key") pv += `<div class="note" style="margin-top:12px">Press Enter or click the row, then the new key. Esc cancels.</div>`;
+  } else if (t) {
+    pv = `<span class="ptab">${esc(t.title)}</span><div class="note" style="margin-top:14px">RESET TAB puts every ${esc(t.title.toLowerCase())} setting back to its default.</div>`;
+  }
+  setHTML($("#g-prev"), pv);
+}
+function aspectMini(v, label) {
+  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(v), W = 266, H = 148;
+  let style = "top:0;bottom:0;left:0;right:0";
+  if (m) {     // the picture's shape inside a 16:9 screen
+    const r = m[1] / m[2];
+    if (r < W / H) { const w = H * r; style = `top:0;bottom:0;left:${(W - w) / 2}px;width:${w}px`; }
+    else { const h = W / r; style = `left:0;right:0;top:${(H - h) / 2}px;height:${h}px`; }
+  }
+  return `<div class="mini" aria-hidden="true"><div class="uw box" style="${style}"></div>` +
+    `<span style="left:8px;top:6px">${esc(label.toUpperCase())}</span><span style="right:8px;bottom:6px">SCREEN 16:9</span></div>`;
+}
+
+// ---------------------------------------------------------------- procedural menu SFX (matches games/ac2aa/port/launcher_sfx.cpp)
+const SFX = (() => {
+  const SR = 48000, TAU = Math.PI * 2;
+  let ctx = null, bufs = null;
+  const lastAt = {};
+  const smoothAtk = (t, a) => t <= 0 ? 0 : t >= a ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t / a);
+  const smoothRel = (t, tot, r) => { const rem = tot - t; return rem <= 0 ? 0 : rem >= r ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * rem / r); };
+  function addPulse(bl, br, p) {
+    const n0 = Math.round(p.s * SR), nLen = Math.round(p.d * SR), tot = bl.length, dt = 1 / SR;
+    const pan = p.pan || 0, panL = Math.cos((pan + 1) * Math.PI * 0.25) * Math.SQRT2, panR = Math.sin((pan + 1) * Math.PI * 0.25) * Math.SQRT2;
+    const det = p.det ?? 1.8, atk = p.atk ?? 0.0012, h2 = p.h2 ?? 0.25, h2r = p.h2r ?? 0.55;
+    const shr = p.shr ?? 2.756, sha = p.sha ?? 0.12, sht = p.sht ?? 0.0055, relS = Math.min(0.005, p.d * 0.22);
+    let phL = 0, phR = 0, phS = 0;
+    for (let i = 0; i < nLen; i++) {
+      const idx = n0 + i;
+      if (idx < 0 || idx >= tot) continue;
+      const t = i * dt, f = p.pt > 0 ? p.f1 + (p.f0 - p.f1) * Math.exp(-t / p.pt) : p.f1;
+      phL += TAU * (f - det * 0.5) * dt; phR += TAU * (f + det * 0.5) * dt; phS += TAU * (f * shr) * dt;
+      const rel = smoothRel(t, p.d, relS), a = smoothAtk(t, atk);
+      const e = a * Math.exp(-t / p.tau) * rel, e2 = a * Math.exp(-t / (p.tau * h2r)) * rel;
+      const es = smoothAtk(t, 0.0006) * Math.exp(-t / sht) * rel;
+      bl[idx] += p.amp * (Math.sin(phL) * e + h2 * Math.sin(2 * phL) * e2 + sha * Math.sin(phS) * es) * panL;
+      br[idx] += p.amp * (Math.sin(phR) * e + h2 * Math.sin(2 * phR) * e2 + sha * Math.sin(phS + 0.35) * es) * panR;
+    }
+  }
+  function addClick(bl, br, s, fHi, fLo, amp, tau = 0.0014) {
+    const dur = Math.max(0.005, tau * 5), n0 = Math.round(s * SR), nLen = Math.round(dur * SR), tot = bl.length, dt = 1 / SR;
+    let ph = 0;
+    for (let i = 0; i < nLen; i++) {
+      const idx = n0 + i;
+      if (idx < 0 || idx >= tot) continue;
+      const t = i * dt, f = fLo + (fHi - fLo) * Math.exp(-t / (tau * 0.85));
+      ph += TAU * f * dt;
+      const v = amp * smoothAtk(t, 0.00035) * Math.exp(-t / tau) * smoothRel(t, dur, 0.0012) * (0.75 * Math.sin(ph) + 0.25 * Math.sin(ph * 1.97));
+      bl[idx] += v; br[idx] += v;
+    }
+  }
+  function build(c, dur, peakTarget, fn) {
+    const n = Math.max(1, Math.round(dur * SR)), bl = new Float32Array(n), br = new Float32Array(n);
+    fn(bl, br);
+    let pk = 0;
+    for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(bl[i]), Math.abs(br[i]));
+    const sc = pk > 1e-6 ? peakTarget / pk : 0;
+    const buf = c.createBuffer(2, n, SR), l = buf.getChannelData(0), r = buf.getChannelData(1);
+    for (let i = 0; i < n; i++) { l[i] = bl[i] * sc; r[i] = br[i] * sc; }
+    l[0] = r[0] = l[n - 1] = r[n - 1] = 0;
+    return buf;
+  }
+  function ensure() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      try { ctx = new AC({sampleRate: SR}); } catch { try { ctx = new AC(); } catch { return false; } }
+      bufs = {
+        move: build(ctx, 0.036, 0.70, (l, r) => {
+          addClick(l, r, 0, 3800, 1550, 0.36, 0.0012);
+          addPulse(l, r, {s: 0, d: 0.036, f0: 1190, f1: 1046.5, pt: 0.0028, amp: 0.80, tau: 0.0088, atk: 0.0008, h2: 0.22, h2r: 0.45, shr: 2.76, sha: 0.10, sht: 0.0038, det: 2.0});
+        }),
+        step: build(ctx, 0.034, 0.68, (l, r) => {
+          addClick(l, r, 0, 4400, 1950, 0.34, 0.0011);
+          addPulse(l, r, {s: 0, d: 0.034, f0: 1540, f1: 1396.9, pt: 0.0025, amp: 0.78, tau: 0.0092, atk: 0.0008, h2: 0.24, h2r: 0.45, shr: 2.50, sha: 0.12, sht: 0.0040, det: 2.5});
+        }),
+        tab: build(ctx, 0.072, 0.74, (l, r) => {
+          addClick(l, r, 0, 3200, 1300, 0.24, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.040, f0: 960, f1: 880, pt: 0.003, amp: 0.55, tau: 0.012, atk: 0.001, h2: 0.22, sha: 0.10, sht: 0.005, pan: -0.15});
+          addClick(l, r, 0.022, 3900, 1700, 0.22, 0.0012);
+          addPulse(l, r, {s: 0.022, d: 0.050, f0: 1410, f1: 1318.5, pt: 0.003, amp: 0.80, tau: 0.017, atk: 0.001, h2: 0.26, sha: 0.14, sht: 0.006, pan: 0.15});
+        }),
+        confirm: build(ctx, 0.105, 0.80, (l, r) => {
+          addClick(l, r, 0, 3800, 1600, 0.28, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.052, f0: 1140, f1: 1046.5, pt: 0.003, amp: 0.65, tau: 0.015, atk: 0.001, h2: 0.30, shr: 2.76, sha: 0.15, sht: 0.006, pan: -0.08});
+          addClick(l, r, 0.030, 4500, 2000, 0.22, 0.0012);
+          addPulse(l, r, {s: 0.030, d: 0.075, f0: 1660, f1: 1568, pt: 0.0035, amp: 0.90, tau: 0.024, atk: 0.001, h2: 0.28, shr: 2.50, sha: 0.16, sht: 0.008, pan: 0.08});
+        }),
+        back: build(ctx, 0.092, 0.72, (l, r) => {
+          addClick(l, r, 0, 2900, 1150, 0.22, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.044, f0: 1220, f1: 1174.7, pt: 0.003, amp: 0.58, tau: 0.013, atk: 0.0012, h2: 0.18, sha: 0.06, sht: 0.004, pan: 0.08});
+          addPulse(l, r, {s: 0.028, d: 0.064, f0: 830, f1: 784, pt: 0.004, amp: 0.78, tau: 0.022, atk: 0.0015, h2: 0.15, sha: 0.05, sht: 0.005, pan: -0.08});
+        }),
+        denied: build(ctx, 0.135, 0.72, (l, r) => {
+          for (const [s, fh, fl] of [[0, 290, 260], [0.056, 240, 215]]) {
+            addClick(l, r, s, 1750, 680, 0.18, 0.0018);
+            addPulse(l, r, {s, d: 0.055, f0: fh, f1: fl, pt: 0.004, amp: 0.70, tau: 0.017, atk: 0.0015, h2: 0.32, h2r: 0.7, shr: 1.414, sha: 0.20, sht: 0.014, det: 1.2});
+            addPulse(l, r, {s, d: 0.055, f0: fh * 1.19, f1: fl * 1.19, pt: 0.004, amp: 0.38, tau: 0.015, atk: 0.0015, h2: 0.18, sha: 0, det: 1.5});
+          }
+        }),
+        sortie: build(ctx, 0.250, 0.84, (l, r) => {
+          addClick(l, r, 0, 3400, 1300, 0.24, 0.0016);
+          addPulse(l, r, {s: 0, d: 0.120, f0: 135, f1: 261.63, pt: 0.055, amp: 0.36, tau: 0.055, atk: 0.004, h2: 0.18, sha: 0, det: 0.8});
+          addPulse(l, r, {s: 0, d: 0.085, f0: 550, f1: 523.25, pt: 0.004, amp: 0.58, tau: 0.026, atk: 0.0012, h2: 0.28, shr: 2.76, sha: 0.12, sht: 0.009, pan: -0.16});
+          addClick(l, r, 0.042, 4000, 1750, 0.22, 0.0013);
+          addPulse(l, r, {s: 0.042, d: 0.095, f0: 820, f1: 783.99, pt: 0.004, amp: 0.68, tau: 0.032, atk: 0.0012, h2: 0.28, shr: 2.76, sha: 0.14, sht: 0.010, pan: 0.16});
+          addClick(l, r, 0.084, 4800, 2100, 0.26, 0.0012);
+          addPulse(l, r, {s: 0.084, d: 0.166, f0: 1095, f1: 1046.5, pt: 0.004, amp: 0.85, tau: 0.052, atk: 0.0012, h2: 0.30, shr: 2.50, sha: 0.18, sht: 0.014, pan: -0.05, det: 2.8});
+          addPulse(l, r, {s: 0.084, d: 0.166, f0: 1620, f1: 1567.98, pt: 0.004, amp: 0.52, tau: 0.046, atk: 0.0015, h2: 0.18, sha: 0.10, sht: 0.012, pan: 0.05, det: 3.2});
+        }),
+      };
+    }
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    return true;
+  }
+  function volumeGain() {
+    const raw = S?.settings?.values?.master_volume;
+    const pct = Math.max(0, Math.min(100, Number.isFinite(+raw) ? +raw : 50));
+    const lvl = pct / 100;
+    return lvl * lvl;
+  }
+  function play(name) {
+    if (name === "move" || name === "step") {
+      const now = performance.now();
+      if (now - (lastAt[name] || 0) < 24) return;
+      lastAt[name] = now;
+    }
+    if (!ctx || !bufs?.[name]) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (ctx.state !== "running") return;
+    const gain = volumeGain();
+    if (gain <= 0) return;
+    const src = ctx.createBufferSource();
+    src.buffer = bufs[name];
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g); g.connect(ctx.destination);
+    src.start();
+  }
+  addEventListener("pointerdown", ensure, {capture: true, passive: true});
+  addEventListener("keydown", ensure, {capture: true, passive: true});
+  return {play, unlock: ensure};
+})();
+
+// ---------------------------------------------------------------- selection and navigation
+function navItems() { return $$("[data-nav]", $("#" + screen)).filter(e => !e.closest("[hidden]")); }
+function applySel(focus) {
+  const it = navItems();
+  if (!it.length) return;
+  sel[screen] = Math.max(0, Math.min(sel[screen], it.length - 1));
+  it.forEach((e, i) => e.classList.toggle("sel", i === sel[screen]));
+  const cur = it[sel[screen]], a = document.activeElement;
+  if (focus || !a || a === document.body || !a.isConnected || !$("#" + screen).contains(a)) cur.focus({preventScroll: true});
+  if (cur.matches(".set")) cur.scrollIntoView({block: "nearest"});
+}
+function select(el, focus = true, silent = false) {
+  const i = navItems().indexOf(el);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; if (screen === "settings") binding = null; if (!silent) SFX.play("move"); render(); }
+  if (focus) applySel(true);
+}
+function move(d) {
+  const it = navItems();
+  if (!it.length) return;
+  binding = null;
+  const next = (sel[screen] + d + it.length) % it.length;
+  if (next !== sel[screen]) SFX.play("move");
+  sel[screen] = next;
+  render();
+  applySel(true);
+}
+function show(s) {
+  if (!SCREENS.includes(s)) s = "title";
+  screen = s; binding = null;
+  SCREENS.forEach(i => $("#" + i).classList.toggle("on", i === s));
+  history.replaceState(null, "", "#" + s);
+  render();
+  if (s === "title" && S && !S.ready && sel.title === 0) sel.title = 1;     // SORTIE can't be used yet: start on ASSEMBLY
+  if (s === "build") { const i = navItems().findIndex(e => e.matches(".primary")); if (i >= 0) sel.build = i; }
+  if (s === "updates") {
+    if (S && S.update && S.update.status === "idle" && S.update.repo) ACT.updateCheck();
+    const i = navItems().findIndex(e => e.matches(".primary"));
+    if (i >= 0) sel.updates = i;
+  }
+  applySel(true);
+}
+function switchTab(d) {
+  const n = S ? tabs().length : 0;
+  if (!n) return;
+  const next = (tab + d + n) % n;
+  if (next !== tab) SFX.play("tab");
+  tab = next; sel.settings = 0; binding = null;
+  render(); applySel(true);
+}
+
+// ---------------------------------------------------------------- settings changes
+async function setValue(key, value) {
+  if (S.settings.locked) return flash(LOCKED);
+  if (value === null) delete S.settings.values[key]; else S.settings.values[key] = value;
+  render();                                    // shown now; the server's answer (or the next poll) settles it
+  const j = await post("settings", {key, value});
+  if (j && j.settings) { S.settings = j.settings; render(); }
+}
+function stepRow(key, d) {
+  const r = findRow(key);
+  if (!r) return;
+  if (r.kind === "choice") {
+    let i = r.values.indexOf(val(r));
+    if (i < 0) i = Math.max(0, r.values.indexOf(r.default));
+    setValue(key, r.values[(i + d + r.values.length) % r.values.length]);
+    if (r.values.length > 1) SFX.play("step");
+  } else if (r.kind === "slider") {
+    const cur = Number.isFinite(+val(r)) ? +val(r) : +r.default;
+    const next = Math.max(r.min, Math.min(r.max, r.min + Math.round((cur + d * r.step - r.min) / r.step) * r.step));
+    if (next !== cur) { setValue(key, String(next)); SFX.play("step"); }
+  }
+}
+function resetRow(r) { if (r && r.key in S.settings.values) { setValue(r.key, null); SFX.play("confirm"); } }
+
+// ---------------------------------------------------------------- actions
+async function checkDisc(path) {
+  path = (path || "").trim();
+  if (!path) { SFX.play("denied"); return flash("Type the path to your disc image, or use BROWSE.", true); }
+  SFX.play("confirm");
+  flash("Checking the disc.", false, 20000);
+  const j = await post("disc", {path});
+  if (j && j.disc) {
+    S.disc = j.disc; dirty.path = false; flashMsg = null;
+    $("#s-path").value = j.disc.path || path;
+    render();
+  }
+}
+const ACT = {
+  async play() {
+    if (!S.ready) { SFX.play("denied"); return flash(nextStep().text, nextStep().bad); }
+    SFX.play("sortie");
+    if (!(await post("play"))) return;
+    flash("Starting the game.");
+    await new Promise(r => setTimeout(r, 200));
+    await ACT.exit(null, true);     // the game runs in its own session, so closing the launcher leaves it running
+  },
+  assembly() { SFX.play("confirm"); show(S.build.running ? "build" : "setup"); },
+  go(el) { SFX.play("confirm"); show(el.dataset.to); },
+  async exit(_el, silent = false) {
+    if (!silent) SFX.play("back");
+    if (!(await post("exit"))) return;
+    exited = true; render();
+    if (!silent) await new Promise(r => setTimeout(r, 90));
+    window.close();
+  },
+  check() { checkDisc($("#s-path").value); },
+  async browse() {
+    SFX.play("confirm");
+    const j = await post("disc/browse");
+    if (!j) return;
+    if (!j.path) return flash("No file chosen. You can also type the path and press CHECK.");
+    $("#s-path").value = j.path;
+    checkDisc(j.path);
+  },
+  async build(el) {
+    if (el.getAttribute("aria-disabled") === "true") {
+      SFX.play("denied");
+      return flash(S.game_running ? "Close the game before building." : "Check your disc image first.", true);
+    }
+    SFX.play("confirm");
+    if (await post("build", {from: el.dataset.from})) { S.build.running = true; show("build"); }
+  },
+  stop() { SFX.play("back"); post("build/stop"); },
+  open(el) { SFX.play("confirm"); post("open", {what: el.dataset.what}); },
+  hd() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = findRow("hd_textures");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
+  },
+  hdscale() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const hd = findRow("hd_textures"), r = findRow("hd_texture_scale");
+    if (!r || (hd && !isOn(val(hd)))) { SFX.play("denied"); return; }
+    setValue(r.key, val(r) === "4x" ? "2x" : "4x");
+    SFX.play("step");
+  },
+  hf() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = findRow("hd_fonts");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
+  },
+  tp() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = findRow("texture_pack");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
+  },
+  savedir() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = allRows().find(x => x.kind === "path" && x.screen === "mods");
+    if (!r) return;
+    const v = $("#m-dir").value.trim();
+    dirty.dir = false;
+    setValue(r.key, v === "" ? null : v);
+    SFX.play("confirm");
+  },
+  row(el) {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = findRow(el.dataset.key);
+    if (!r) return;
+    if (r.kind === "key") { binding = r.key; SFX.play("confirm"); render(); }
+    else stepRow(r.key, 1);
+  },
+  step(el) {
+    const row = el.closest(".set");
+    select(row, true, true);
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    stepRow(row.dataset.key, +el.dataset.d);
+  },
+  async resettab() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const t = curTab();
+    SFX.play("confirm");
+    const j = t && await post("settings/defaults", {tab: t.id});
+    if (j && j.settings) { S.settings = j.settings; render(); flash(`${t.title} settings are back to their defaults.`); }
+  },
+  tab(el) { switchTab(+el.dataset.d); },
+  tabto(el) {
+    const next = +el.dataset.i;
+    if (next !== tab) SFX.play("tab");
+    tab = next; sel.settings = 0; binding = null; render(); applySel(true);
+  },
+  async updateCheck(el) {
+    if (el) SFX.play("confirm");
+    const j = await post("update/check");
+    if (j && j.update) { S.update = j.update; render(); }
+  },
+  async updateInstall() {
+    SFX.play("confirm");
+    const j = await post("update/install");
+    if (j && j.update) { S.update = j.update; render(); }
+  },
+  async updateCancel() {
+    SFX.play("back");
+    await post("update/cancel");
+    flash("Cancelling download…");
+  },
+  async updateOpen() {
+    SFX.play("confirm");
+    const j = await post("update/open");
+    if (j) flash("Opened GitHub releases in your browser.");
+  },
+  back() { act("back"); },
+  default() { act("default"); },
+};
+function activate(el) {
+  if (!S) return;
+  const a = el.dataset.act;
+  if (a && ACT[a]) ACT[a](el);
+}
+// Pad, keyboard and mouse all end up here.
+function act(a) {
+  if (!S) return;
+  if (binding) { if (a === "back") { binding = null; SFX.play("back"); render(); } return; }
+  if (a === "up" || a === "down") return move(a === "up" ? -1 : 1);
+  if (a === "back") { if (screen !== "title") { SFX.play("back"); show("title"); } return; }
+  const cur = navItems()[sel[screen]];
+  if (a === "select") return cur && activate(cur);
+  if (screen === "settings") {
+    if (a === "left" || a === "right") { if (cur && cur.dataset.key) { if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); } stepRow(cur.dataset.key, a === "left" ? -1 : 1); } return; }
+    if (a === "default") { if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); } return resetRow(selRow()); }
+    if (a === "tabPrev" || a === "tabNext") return switchTab(a === "tabPrev" ? -1 : 1);
+    return;
+  }
+  if (screen === "mods" && (a === "left" || a === "right") && cur && cur.dataset.act === "tp") return activate(cur);
+  if (a === "left" || a === "right") return move(a === "left" ? -1 : 1);
+}
+
+const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "select", Escape: "back",
+              Delete: "default", PageUp: "tabPrev", PageDown: "tabNext", q: "tabPrev", Q: "tabPrev", e: "tabNext", E: "tabNext"};
+addEventListener("keydown", e => {
+  if (!S) return;
+  if (binding) {                       // waiting for a key for a KEYBOARD row (before the modifier check: Ctrl and Alt bind)
+    e.preventDefault();
+    if (e.code === "Escape") { binding = null; SFX.play("back"); render(); return; }
+    const name = S.catalog.key_names?.[e.code];
+    if (!name) { SFX.play("denied"); flash(`The game can't use ${e.code || e.key}. Try another key, or Esc to cancel.`, true); return; }
+    const k = binding; binding = null;
+    setValue(k, name);
+    SFX.play("confirm");
+    return;
+  }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.tagName === "INPUT") {
+    if (e.key === "Enter") { e.preventDefault(); activate(e.target); }
+    else if (e.key === "Escape") { e.preventDefault(); e.target.blur(); act("back"); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); act(e.key === "ArrowUp" ? "up" : "down"); }
+    return;
+  }
+  const a = e.key === "Backspace" ? (screen === "settings" ? "default" : "back") : KEYS[e.key];
+  if (!a) return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
+  e.preventDefault();
+  act(a);
+});
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.tagName === "INPUT") return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
+  e.preventDefault();
+  if (el.matches("[data-nav]")) select(el, true, true);
+  activate(el);
+});
+document.addEventListener("mouseover", e => {      // hovering a menu item or a setting selects it, as on a console
+  const el = e.target.closest(".mi,.set");
+  if (el && !binding && navItems().includes(el)) select(el, document.activeElement?.tagName !== "INPUT");
+});
+document.addEventListener("focusin", e => {
+  const i = navItems().indexOf(e.target);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; render(); }
+});
+$("#s-path").addEventListener("input", () => dirty.path = true);
+$("#m-dir").addEventListener("input", () => dirty.dir = true);
+
+// ---------------------------------------------------------------- gamepad (standard mapping)
+const PAD = {up: [12], down: [13], left: [14], right: [15], select: [0], back: [1], default: [3], tabPrev: [4], tabNext: [5]};
+const REPEATS = new Set(["up", "down", "left", "right"]);
+const held = {};
+function padLoop(now) {
+  for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!gp) continue;      // read with the standard layout's indices; a pad without that mapping gets a best effort
+    const ax = gp.axes || [];
+    const stick = {up: ax[1] < -0.5, down: ax[1] > 0.5, left: ax[0] < -0.5, right: ax[0] > 0.5};
+    for (const [a, buttons] of Object.entries(PAD)) {
+      const on = buttons.some(b => gp.buttons[b]?.pressed) || !!stick[a], k = gp.index + a, h = held[k];
+      if (on && !h) {
+        const ps = detectGamepadStyle(gp.id);
+        if (lastInputKind !== "gamepad" || lastPadStyle !== ps) { lastInputKind = "gamepad"; lastPadStyle = ps; render(); }
+        held[k] = now + 400; SFX.unlock(); act(a);
+      }
+      else if (on && REPEATS.has(a) && now >= h) { held[k] = now + 110; act(a); }
+      else if (!on) delete held[k];
+    }
+  }
+  requestAnimationFrame(padLoop);
+}
+addEventListener("gamepadconnected", () => render());
+addEventListener("gamepaddisconnected", () => render());
+requestAnimationFrame(padLoop);
+
+// ---------------------------------------------------------------- tunnel: the rings fly outward from the vanishing point
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const rings = [...document.querySelectorAll(".tunnel polygon")];
+  const SECONDS_PER_RING = 1.8;
+  // ring d (fractional depth) matches the static markup at whole d: half-width 43.3*1.32^d, stroke 1+.35d, opacity .7-.045d
+  (function fly(now) {
+    const p = now / 1000 / SECONDS_PER_RING % 1;
+    rings.forEach((el, i) => {
+      const d = i + p, s = 1.32 ** d, x = 43.3 * s, y = 20 * s;
+      el.setAttribute("points", `${860 + x},${330 + y} 860,${330 + 2 * y} ${860 - x},${330 + y} ${860 - x},${330 - y} 860,${330 - 2 * y} ${860 + x},${330 - y}`);
+      el.setAttribute("stroke-width", 1 + 0.35 * d);
+      el.setAttribute("opacity", Math.max(0, 0.7 - 0.045 * d) * Math.min(d, 1));   // the newest ring fades in at the centre
+    });
+    requestAnimationFrame(fly);
+  })(performance.now());
+}
+
+// ---------------------------------------------------------------- start
+function fit() { $("#frame").style.transform = `translate(-50%,-50%) scale(${Math.min(innerWidth / 1280, innerHeight / 720)})`; }
+addEventListener("resize", fit); fit();
+(async () => {
+  const [s, sub] = location.hash.slice(1).split("/");
+  screen = SCREENS.includes(s) ? s : "title";
+  $("#" + screen).classList.add("on");
+  render();
+  await poll();
+  if (sub) { const i = tabs().findIndex(t => t.id === sub); if (i >= 0) tab = i; }
+  show(screen);
+})();
+</script>
+</body>
+</html>

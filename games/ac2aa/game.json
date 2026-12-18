@@ -1,0 +1,18 @@
+{
+  "name": "Armored Core 2: Another Age (SLUS-20249)",
+  "title": "Armored Core 2: Another Age",
+  "version": "0.1.0-dev",
+  "iso": "../../Armored Core 2 - Another Age (USA).iso",
+  "executable": "SLUS_202.49",
+  "executable_sha256": "9eff4b0d6adc9d7a937707c26d25ff9aefe7918220747ce79dce8bbd452c1f33",
+  "lto": true,
+  "release": {
+    "name": "AC2AA-PC",
+    "app_name": "Deimos",
+    "github": "Zexyen/Deimos"
+  },
+  "layout": {
+    "scratch": "0x01D90000",
+    "stack_top": "0x01F00000"
+  }
+}
