@@ -1420,7 +1420,7 @@ def make_server(launcher: Launcher, port: int = 0) -> http.server.ThreadingHTTPS
     index = (os.path.join(launcher.ui, "index.html"), "text/html; charset=utf-8")
     server.static = {"/": index, "/index.html": index,
                      "/patch.png": (os.path.join(launcher.repo, "docs", "brand", "patch",
-                                                 "nest-program-phobos-patch-256.png"), "image/png"),
+                                                 "nest-program-deimos-patch-256.png"), "image/png"),
                      "/icon.png": (os.path.join(launcher.repo, "assets", "icon.png"), "image/png")}
     server.static.update({"/fonts/" + f: (os.path.join(launcher.ui, "fonts", f), "font/woff2") for f in FONTS})
     return server

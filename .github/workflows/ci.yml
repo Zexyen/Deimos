@@ -59,7 +59,7 @@ jobs:
             --out-catalog /tmp/ac2aa_settings_catalog.inc \
             --out-fonts /tmp/ac2aa_settings_fonts.inc \
             --art-icon assets/icon.png \
-            --art-patch docs/brand/patch/nest-program-phobos-patch-1024.png \
+            --art-patch docs/brand/patch/nest-program-deimos-patch-1024.png \
             --out-art /tmp/ac2aa_launcher_art.inc
 
   host-and-gpu-tests:

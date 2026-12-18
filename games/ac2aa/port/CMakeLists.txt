@@ -52,7 +52,7 @@ set(AC2AA_SETTINGS_JSON ${CMAKE_CURRENT_LIST_DIR}/../../../launcher/settings.jso
 set(AC2AA_SETTINGS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts)
 set(AC2AA_PHOBOS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts/phobos)
 set(AC2AA_ART_ICON ${CMAKE_CURRENT_LIST_DIR}/../../../assets/icon.png)
-set(AC2AA_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-phobos-patch-1024.png)
+set(AC2AA_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-deimos-patch-1024.png)
 add_custom_command(
     OUTPUT ${AC2AA_SETTINGS_CATALOG_INC} ${AC2AA_SETTINGS_FONTS_INC} ${AC2AA_PHOBOS_FONTS_INC} ${AC2AA_LAUNCHER_ART_INC}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py

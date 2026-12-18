@@ -188,7 +188,7 @@ def gen_art(icon_path: str, patch_path: str) -> str:
         (patch_path, "kArtPatchPng"),
     ]
     lines = [
-        "// Generated from Phobos brand PNG assets by gen_settings_assets.py. Do not edit.",
+        "// Generated from Deimos brand PNG assets by gen_settings_assets.py. Do not edit.",
         "",
     ]
     for path, symbol in specs:
@@ -213,7 +213,7 @@ def main() -> None:
     parser.add_argument("--phobos-fonts", default=None, help="Directory with Phobos Type TTF files")
     parser.add_argument("--out-phobos-fonts", default=None, help="Output path for phobos_fonts.inc")
     parser.add_argument("--art-icon", default=None, help="Path to assets/icon.png")
-    parser.add_argument("--art-patch", default=None, help="Path to nest-program-phobos-patch-1024.png")
+    parser.add_argument("--art-patch", default=None, help="Path to nest-program-deimos-patch-1024.png")
     parser.add_argument("--out-art", default=None, help="Output path for launcher_art.inc")
     args = parser.parse_args()
 

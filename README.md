@@ -106,8 +106,8 @@ python launcher/affogato.py
 
 The project is named **Deimos** (Mars's second moon, paired with **Phobos** for
 *Armored Core 2*) under the **Nest Program** ([codenames](docs/brand/CODENAMES.md)).
-Brand art currently inherits Phobos's placeholder icon and mission patch until
-Deimos-specific art is created.
+The Deimos app icon and Nest Program mission patch live in
+[docs/brand/icon](docs/brand/icon/) and [docs/brand/patch](docs/brand/patch/).
 
 ## Credits
 
