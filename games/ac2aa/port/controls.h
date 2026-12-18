@@ -60,19 +60,25 @@ float MouseRadiansPerPixel(int sensitivity_percent);
 MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, float pitch_max, float dx, float dy,
                                      float rad_per_px, bool invert_y);
 
-/* Returns whether mouse camera movement may reset AC2's per-state frame
+/* Returns whether mouse camera movement may reset AC2:AA's per-state frame
    counter (ac + 0xCE4). Only safe while standing idle (state 0, where
-   F_0013B938 uses it as a 30 s idle timeout); active states use it to gate
+   F_001416B8 uses it as a 30 s idle timeout); active states use it to gate
    walk startup, boost, boost-stop, landing, and blade transitions. */
 bool ShouldResetStateTimerOnMouseLook(u16 ac_state);
 
 /* Returns whether Ac2KeyboardMapper() should stay in mission mode (emitting
-   only Start/Select at the DBC pad level). AC2 keeps calling F_00138AB8 from
-   F_00108338 / F_00109300 during mission_state 3, 4, and 5 (fade-out and
-   post-battle screens), where gameplay buttons are zeroed and F_0012B600 /
-   F_001306B4 poll raw menu buttons (Cross/Circle/Select for Arena/VS Retry,
-   Exit, and Replay, and Cross/Circle in mode 0 state 5). */
+   only Start/Select at the DBC pad level). AC2:AA keeps calling F_0013E6D8 from
+   F_00109CF8 / F_00109F28 during mission_state 3, 4, and 5 (fade-out and
+   post-battle screens), where gameplay buttons are zeroed and post-battle
+   screens poll raw menu buttons (Cross/Circle/Select for Retry, Exit, and
+   Replay). */
 bool ShouldUseMissionKeyboardMode(u8 mission_state);
+
+/* Returns the D-pad bitmask that AC2:AA's F_001089F8 / F_001099C8 synthesizes
+   from the left analog stick (pad + 6 / + 7) before calling F_0013E6D8:
+   ly - 0x80 < -64 -> Up (0x10), >= +65 -> Down (0x40),
+   lx - 0x80 < -64 -> Left (0x80), >= +65 -> Right (0x20). */
+u16 SynthesizedLeftStickDpad(const ps2host::HostPadState& raw);
 
 /* Rotates AC2's 3rd-person camera prev_eye (cam + 0x10) around the camera
    pivot (prev_target - (0, height_off, 0)) by (dyaw, dpitch) so AC2's 0.13

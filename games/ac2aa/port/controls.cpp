@@ -1,40 +1,40 @@
 /*
- * Armored Core 2: Native keyboard & raw mouse camera support, plus Modern
- * (AC6-style) twin-stick controller layout.
+ * Armored Core 2: Another Age (SLUS_202.49): Native keyboard & raw mouse
+ * camera support, plus Modern (AC6-style) twin-stick controller layout.
  *
- * AC2 separates menu input (F_001ECF58, F_00235D00, F_00268EA0, pause menu
- * F_001030A0, and map overlay F_00102AC8) from live AC gameplay input, which
- * always enters through F_00138AB8(player, buttons). Each AC struct
- * (0x002BB8F0 + player * 0x38E0) stores:
+ * AC2:AA separates menu input (pause menu F_00103ED8, map overlay F_00103830,
+ * and frontend screens) from live AC gameplay input, which enters through
+ * F_0013E6D8(player, buttons) via F_00109CF8 (single-screen) and F_00109F28
+ * (2P split-screen VS/Co-op). Each AC struct (0x00306F40 + player * 0x3CA0)
+ * stores:
  *   +0x04  s32 AP (<= 0 when destroyed)
  *   +0x0C  u16 current AC state ID (0 = standing idle; active states use +0xCE4)
  *   +0x24  s32 pitch center-camera lockout timer
  *   +0x30  f32 vertical look pitch angle in radians (clamped to [-1.1781, +1.1781])
  *   +0x40  f32 vertical look pitch angular velocity
  *   +0x64  f32 AC horizontal yaw angle in radians (increasing turns right)
- *   +0xA8  f32 AC horizontal yaw angular velocity (used by F_00140AF8)
- *   +0xCE4 s32 per-state frame counter (F_0013F8D8; 30 s idle timeout only in state 0)
- *   +0x730..0x74A  14 active-high PS2 button masks (from AC2 Key Config)
+ *   +0xA8  f32 AC horizontal yaw angular velocity (used by F_00146BA8)
+ *   +0xCE4 s32 per-state frame counter (F_001416B8; 30 s idle timeout only in state 0)
+ *   +0x730..0x74A  14 active-high PS2 button masks (populated by F_0014B810)
  *
- * Inside F_00138AB8:
- *   1. F_00138C80 applies moving platform delta; prev_pos/prev_rot are saved.
- *   2. F_00138DF8 records held/edge buttons.
- *   3. F_0013E9D0 updates pitch from digital look buttons.
- *   4. F_00139050 runs AC movement (F_00140BB8 reads +0x64), turning (F_00140AF8),
- *      angle wrapping, weapon aiming/FCS lock-on, and model transform updates.
- *   5. F_00154630 updates the camera (0x002B6080 + player * 0x100):
- *      - Mode 0 (F_00154C00, 3rd-person) computes desired eye from ac->yaw (+0x64)
+ * Inside F_0013E6D8:
+ *   1. F_0013E8C0 applies moving platform delta; prev_pos/prev_rot are saved.
+ *   2. F_0013EA28 records held/edge buttons.
+ *   3. F_001448E8 updates pitch from digital look buttons.
+ *   4. F_0013EC80 runs AC movement, turning (F_00146BA8), angle wrapping,
+ *      weapon aiming/FCS lock-on, and model transform updates.
+ *   5. F_0015E258 updates the camera (0x002FC800 + player * 0x100):
+ *      - Mode 0 (F_0015E828, 3rd-person) computes desired eye from ac->yaw (+0x64)
  *        and ac->pitch (+0x30), runs wall collision raycast, then lerps eye
- *        toward prev_eye (+0x10) by 0.13 and target toward prev_target (+0x30)
- *        by 0.207.
- *      - Mode 1 (F_001552F8, 1st-person) aims directly from ac->yaw and ac->pitch.
+ *        toward prev_eye (+0x10) and target toward prev_target (+0x30).
+ *      - Mode 1 (F_0015EF80, 1st-person) aims directly from ac->yaw and ac->pitch.
  *
- * Native mouse camera look hooks F_0013E9D0 (right after digital pitch and
- * before F_00139050 & F_00154630) to apply raw relative mouse deltas (dx, dy)
+ * Native mouse camera look hooks F_001448E8 (right after digital pitch and
+ * before F_0013EC80 & F_0015E258) to apply raw relative mouse deltas (dx, dy)
  * directly to ac->yaw and ac->pitch without emulating sticks or buttons, and
  * rotates cam->prev_eye around the camera pivot by (dyaw, dpitch) in mode 0 so
- * AC2 keeps its translational follow weight and wall raycast with zero angular
- * lag.
+ * AC2:AA keeps its translational follow weight and wall raycast with zero
+ * angular lag.
  */
 
 #include "controls.h"
@@ -55,21 +55,21 @@
 #include "ps2host/run.h"
 #include "ps2host/settings.h"
 
-extern void F_00102AC8(lifted::Context& c);
-extern void F_001030A0(lifted::Context& c);
-extern void F_00138AB8(lifted::Context& c);
-extern void F_0013E9D0(lifted::Context& c);
+extern void F_00103830(lifted::Context& c);
+extern void F_00103ED8(lifted::Context& c);
+extern void F_0013E6D8(lifted::Context& c);
+extern void F_001448E8(lifted::Context& c);
 
 namespace ac2 {
 namespace {
 
-constexpr u32 kMapScreenAddr = 0x00102AC8u;
-constexpr u32 kPauseMenuAddr = 0x001030A0u;
-constexpr u32 kAcInputUpdateAddr = 0x00138AB8u;
-constexpr u32 kAcPitchUpdateAddr = 0x0013E9D0u;
+constexpr u32 kMapScreenAddr = 0x00103830u;
+constexpr u32 kPauseMenuAddr = 0x00103ED8u;
+constexpr u32 kAcInputUpdateAddr = 0x0013E6D8u;
+constexpr u32 kAcPitchUpdateAddr = 0x001448E8u;
 
-constexpr u32 kAcArrayBase = 0x002BB8F0u;
-constexpr u32 kAcStructStride = 0x38E0u;
+constexpr u32 kAcArrayBase = 0x00306F40u;
+constexpr u32 kAcStructStride = 0x3CA0u;
 constexpr u32 kAcApOffset = 0x04u;
 constexpr u32 kAcStateOffset = 0x0Cu;
 constexpr u32 kAcPitchLockTimerOffset = 0x24u;
@@ -81,11 +81,11 @@ constexpr u32 kAcActionMasksOffset = 0x730u;
 constexpr u32 kAcStateTimerOffset = 0xCE4u;
 constexpr u16 kAcStateIdle = 0u;
 
-constexpr u32 kPitchConstantsAddr = 0x004299C8u;
+constexpr u32 kPitchConstantsAddr = 0x0049A1B8u;
 constexpr float kDefaultPitchMin = -1.1781f;  // -3*pi/8 (-67.5 deg)
 constexpr float kDefaultPitchMax = +1.1781f;  // +3*pi/8 (+67.5 deg)
 
-constexpr u32 kCameraArrayBase = 0x002B6080u;
+constexpr u32 kCameraArrayBase = 0x002FC800u;
 constexpr u32 kCameraStride = 0x100u;
 constexpr u32 kCameraModeOffset = 0x00u;
 constexpr u32 kCameraFrameCountOffset = 0x08u;
@@ -93,16 +93,20 @@ constexpr u32 kCameraPrevEyeOffset = 0x10u;
 constexpr u32 kCameraPrevTargetOffset = 0x30u;
 constexpr u32 kCameraHeightOffset = 0x54u;
 
-constexpr u32 kGameStateBase = 0x002B67D0u;
+constexpr u32 kGameStateBase = 0x002FD2F0u;
 constexpr u32 kInputLockedOffset = 0x11Cu;
 constexpr u32 kMissionStateOffset = 0x11Du;
 constexpr u32 kGameModeOffset = 0x132u;
 
-// Live-player call sites of F_00138AB8 (excludes replay playback call sites).
-constexpr u32 kRaSingleMain = 0x001089DCu;
-constexpr u32 kRaSingleInit = 0x00108740u;
-constexpr u32 kRaVsInit = 0x00109418u;
-constexpr u32 kRaVsMain = 0x00109B78u;
+// Raw DualShock 2 pad buffer populated by F_00102BD0 (stride 0x24 per port):
+// +0x00 status (0=ok), +0x01 mode/id (0x73/0x79=DS2 analog), +0x04..+0x07 sticks.
+constexpr u32 kPadBufBase = 0x002EB780u;
+constexpr u32 kPadBufStride = 0x24u;
+
+// Live-player call sites of F_0013E6D8 (excludes replay playback call sites
+// 0x00109DCC, 0x00109DF0, 0x00109F5C and i.Link call sites 0x00108248, 0x00108268).
+constexpr u32 kRaSingleMain = 0x00109E08u;  // F_00109CF8 live branch (single-screen)
+constexpr u32 kRaVsMain = 0x00109F90u;      // F_00109F28 live branch (2P splitscreen VS / Co-op)
 
 // Digital conversion deadzone around 0x80 (~22% of half-range; SDL already
 // applies a 12.5% inner deadzone).
@@ -204,9 +208,7 @@ bool TableUsesKey(const ps2host::bindings::Table& table, int vk) {
     return false;
 }
 
-bool IsLivePlayerCallSite(u32 ra) {
-    return ra == kRaSingleMain || ra == kRaSingleInit || ra == kRaVsInit || ra == kRaVsMain;
-}
+bool IsLivePlayerCallSite(u32 ra) { return ra == kRaSingleMain || ra == kRaVsMain; }
 
 bool InMissionNow(u64 frame) {
     return g_seen_mission && frame >= g_last_mission_frame && (frame - g_last_mission_frame) <= 4u &&
@@ -339,14 +341,14 @@ u16 Ac2KeyboardMapper() {
 void PauseMenuOverride(lifted::Context& c) {
     g_in_pause_menu = true;
     SyncMouseCapture(false);
-    F_001030A0(c);
+    F_00103ED8(c);
     g_in_pause_menu = false;
 }
 
 void MapScreenOverride(lifted::Context& c) {
     g_in_map_screen = true;
     SyncMouseCapture(false);
-    F_00102AC8(c);
+    F_00103830(c);
     g_in_map_screen = false;
 }
 
@@ -355,14 +357,17 @@ void AcInputUpdateOverride(lifted::Context& c) {
     const u32 player = u32(c.r[4]);
     const u32 ra = u32(c.r[31]);
     if (player >= kPorts || !IsLivePlayerCallSite(ra)) {
-        F_00138AB8(c);
+        F_0013E6D8(c);
         return;
     }
 
     const u64 frame = ps2host::FrameNumber();
     ps2host::Memory& mem = ps2host::GuestMemory();
     const s8 game_mode = s8(mem.Read(kGameStateBase + kGameModeOffset, 1));
-    const bool human = (player == 0 && game_mode != 1) || (player == 1 && game_mode == 3);
+    // AC2:AA game_mode (+0x132): 0=Mission/Test, 1=i.Link VS, 2=1P VS COM,
+    // 3=2P Splitscreen VS, 4=2P Splitscreen Co-op, 5=i.Link Co-op.
+    const bool human =
+        (player == 0 && game_mode != 1 && game_mode != 5) || (player == 1 && (game_mode == 3 || game_mode == 4));
     const bool input_locked = s8(mem.Read(kGameStateBase + kInputLockedOffset, 1)) != 0;
     const u8 mission_state = u8(mem.Read(kGameStateBase + kMissionStateOffset, 1));
     const bool mission_ending = !ShouldUseMissionKeyboardMode(mission_state);
@@ -390,19 +395,33 @@ void AcInputUpdateOverride(lifted::Context& c) {
     }
 
     if (!human || input_locked || mission_ending || ps2host::PcMenuOpen() || ps2host::hud::EditorOn()) {
-        F_00138AB8(c);
+        F_0013E6D8(c);
         return;
     }
 
     const ActionMasks actions = ReadActionMasks(mem, player);
     u16 buttons = u16(c.r[5]);
 
-    // Modern twin-stick controller translation (replaces only controller bits).
+    // Modern twin-stick controller translation (replaces only controller bits,
+    // including the D-pad bits synthesized from the left analog stick by
+    // AC2:AA's F_001089F8 / F_001099C8 before F_0013E6D8 runs).
     if (ModernLayoutEnabled()) {
         const CapturedPad& cap = g_captured[player];
         if (cap.valid && frame >= cap.frame && (frame - cap.frame) <= 2u) {
-            buttons = u16((buttons & ~cap.state.buttons) |
-                          MapModernController(cap.state, actions, InvertLookYEnabled()));
+            ps2host::HostPadState pad = cap.state;
+            // Also pick up scripted analog sticks (--press ls_*/rs_* under
+            // PS2HOST_SCRIPT_CONTROLLER=1), which dbc.cpp writes into the DS2
+            // report after g_controller_filter runs.
+            const u32 pad_addr = kPadBufBase + player * kPadBufStride;
+            if (mem.Read(pad_addr + 0u, 1) == 0u && (mem.Read(pad_addr + 1u, 1) & 0xF0u) == 0x70u) {
+                for (u32 i = 0; i < 4u; ++i) {
+                    if (pad.sticks[i] == u8(kStickCenter)) {
+                        pad.sticks[i] = u8(mem.Read(pad_addr + 4u + i, 1));
+                    }
+                }
+            }
+            const u16 pad_contrib = u16(pad.buttons | SynthesizedLeftStickDpad(pad));
+            buttons = u16((buttons & ~pad_contrib) | MapModernController(pad, actions, InvertLookYEnabled()));
         }
     }
 
@@ -445,19 +464,19 @@ void AcInputUpdateOverride(lifted::Context& c) {
 
     c.r[5] = u64(buttons);
     g_live_human_p0_active = live_p0;
-    F_00138AB8(c);
+    F_0013E6D8(c);
     g_live_human_p0_active = false;
     g_frame_mouse_dx = 0.0f;
     g_frame_mouse_dy = 0.0f;
 }
 
-/* Hook on F_0013E9D0(ac): runs inside F_00138AB8 after digital pitch update
-   and before F_00139050 (movement/aim/model) & F_00154630 (camera). Applies
-   raw mouse deltas directly to AC2's native yaw (+0x64), pitch (+0x30), and
+/* Hook on F_001448E8(ac): runs inside F_0013E6D8 after digital pitch update
+   and before F_0013EC80 (movement/aim/model) & F_0015E258 (camera). Applies
+   raw mouse deltas directly to AC2:AA's native yaw (+0x64), pitch (+0x30), and
    3rd-person camera orbit vector (+0x10). */
 void AcPitchAndMouseCameraOverride(lifted::Context& c) {
     const u32 ac_base = u32(c.r[4]);
-    F_0013E9D0(c);
+    F_001448E8(c);
 
     if (!g_live_human_p0_active || ac_base != kAcArrayBase) return;
     if (g_frame_mouse_dx == 0.0f && g_frame_mouse_dy == 0.0f) return;
@@ -547,6 +566,18 @@ MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, fl
 bool ShouldResetStateTimerOnMouseLook(u16 ac_state) { return ac_state == kAcStateIdle; }
 
 bool ShouldUseMissionKeyboardMode(u8 mission_state) { return u8(mission_state - 3u) >= 3u; }
+
+u16 SynthesizedLeftStickDpad(const ps2host::HostPadState& raw) {
+    using namespace ps2host::bindings;
+    u16 out = 0;
+    const int lx = int(raw.sticks[2]) - kStickCenter;
+    const int ly = int(raw.sticks[3]) - kStickCenter;
+    if (ly < -0x40) out |= Bit(kUp);
+    if (ly >= 0x41) out |= Bit(kDown);
+    if (lx < -0x40) out |= Bit(kLeft);
+    if (lx >= 0x41) out |= Bit(kRight);
+    return out;
+}
 
 void RotateThirdPersonPrevEye(float prev_eye[3], const float prev_target[3], float height_off, float dyaw,
                               float dpitch) {

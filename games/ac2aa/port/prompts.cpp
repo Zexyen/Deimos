@@ -14,11 +14,12 @@
  *   Row 2 (y=32..48): [0] Up,    [1] Down,   [2] Left,     [3] Right
  *   Row 3 (y=48..64): palette swatch (not sampled by UI)
  *
- * Separately, the Key Assign screen (F_00262520) reads 14 button-label string
- * pointers from 0x00428138..0x0042816C pointing to 8-byte string slots at
- * 0x00441080 down to 0x00441018, drawn using menu font e2c555095d413d0 where
- * 'a'..'d' are arrows (up/down/left/right) and 'e'..'h' are PS face icons
- * (circle/cross/triangle/square), alongside uppercase A-Z and digits 0-9.
+ * Separately, the Key Assign screen (F_0029B138) reads 14 button-label string
+ * pointers from 0x004988E8..0x0049891C pointing to 8-byte string slots at
+ * 0x004D9C78 down to 0x004D9C10, drawn using menu font glyph table 0x00497F00
+ * (F_0028A568) where 'a'..'d' are arrows (up/down/left/right) and 'e'..'h' are
+ * PS face icons (circle/cross/triangle/square), alongside uppercase A-Z and
+ * digits 0-9.
  */
 
 #include "prompts.h"
@@ -48,23 +49,23 @@ namespace art = ps2host::prompt_art;
 constexpr int kAtlasSize = 64;
 constexpr int kAtlasScale = 8;  // 512x512 RGBA8 with mipmaps
 
-// AC2 Key Assign pointer table & 14 8-byte label slots in guest RAM.
-constexpr u32 kKeyAssignPtrTable = 0x00428138u;
+// AC2:AA (SLUS_202.49) Key Assign pointer table & 14 8-byte label slots in guest RAM.
+constexpr u32 kKeyAssignPtrTable = 0x004988E8u;
 constexpr u32 kKeyAssignSlotAddrs[14] = {
-    0x00441080u,  // [ 0] Up
-    0x00441078u,  // [ 1] Down
-    0x00441070u,  // [ 2] Left
-    0x00441068u,  // [ 3] Right
-    0x00441060u,  // [ 4] L1
-    0x00441058u,  // [ 5] R1
-    0x00441050u,  // [ 6] L2
-    0x00441048u,  // [ 7] R2
-    0x00441040u,  // [ 8] Circle
-    0x00441038u,  // [ 9] Cross
-    0x00441030u,  // [10] Triangle
-    0x00441028u,  // [11] Square
-    0x00441020u,  // [12] L3
-    0x00441018u,  // [13] R3
+    0x004D9C78u,  // [ 0] Up
+    0x004D9C70u,  // [ 1] Down
+    0x004D9C68u,  // [ 2] Left
+    0x004D9C60u,  // [ 3] Right
+    0x004D9C58u,  // [ 4] L1
+    0x004D9C50u,  // [ 5] R1
+    0x004D9C48u,  // [ 6] L2
+    0x004D9C40u,  // [ 7] R2
+    0x004D9C38u,  // [ 8] Circle
+    0x004D9C30u,  // [ 9] Cross
+    0x004D9C28u,  // [10] Triangle
+    0x004D9C20u,  // [11] Square
+    0x004D9C18u,  // [12] L3
+    0x004D9C10u,  // [13] R3
 };
 
 // Palette tailored to Armored Core 2's dark sci-fi metallic UI header bars.
@@ -353,7 +354,7 @@ bool QueryConnectedControllerStyle(PromptStyle* out_style) {
 }
 
 bool IsSupportedKeyAssignChar(char ch) {
-    // Exact 47-entry glyph table at 0x00427210 (F_00249698 loops infinitely on
+    // Exact 47-entry glyph table at 0x00497F00 (F_0028A568 loops infinitely on
     // any character not in this set) plus space ' '.
     return (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'h') || ch == '/' ||
            ch == '%' || ch == '-' || ch == ' ';
@@ -410,10 +411,7 @@ void ApplyPromptStyle(PromptStyle style, const ps2host::bindings::Table& menu_ke
         SetOverride(kButtonAtlasTextureName, g_keyboard_image);
     }
 
-    // TODO(deimos): Verify SLUS_202.49 button prompt atlas hash and Key Assign RAM addresses.
-#ifdef DEIMOS_ENABLE_AC2_HOOKS
     WriteKeyAssignLabelsToGuest(style, menu_keys);
-#endif
 
     g_applied_style = style;
     g_applied_menu_keys = menu_keys;

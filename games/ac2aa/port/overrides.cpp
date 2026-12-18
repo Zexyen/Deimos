@@ -69,56 +69,11 @@ void FmvFieldKickOverride(lifted::Context& c) {
 
 }  // namespace
 #else
-// Stubs / defaults for settings_panel.cpp while the AC2 guest-address modules
-// are not yet ported to SLUS_202.49. Remove each block when its module is
-// added back to DEIMOS_PORT_SOURCES in CMakeLists.txt.
+// Stubs for settings_panel.cpp while the remaining AC2 guest-address modules
+// (widescreen, hd_fonts) are not yet ported to SLUS_202.49. Remove each block
+// when its module is added back to DEIMOS_PORT_SOURCES in CMakeLists.txt.
 namespace ac2 {
 
-ps2host::bindings::Table DefaultGameplayKeys() {
-    using namespace ps2host::bindings;
-    Table t{};
-    for (int i = 0; i < kInputs; ++i) t.physical[i] = 0;
-    t.physical[kUp] = 'W';
-    t.physical[kDown] = 'S';
-    t.physical[kLeft] = 'A';
-    t.physical[kRight] = 'D';
-    t.physical[kCross] = VK_SPACE;
-    t.physical[kL3] = VK_LSHIFT;
-    t.physical[kR1] = 'X';
-    t.physical[kSquare] = 'F';
-    t.physical[kCircle] = 'E';
-    t.physical[kTriangle] = 'Q';
-    t.physical[kL1] = 'R';
-    t.physical[kR3] = 'C';
-    t.physical[kSelect] = 'M';
-    t.physical[kStart] = VK_RETURN;
-    return t;
-}
-
-ps2host::bindings::Table DefaultMenuKeys() {
-    using namespace ps2host::bindings;
-    Table t{};
-    for (int i = 0; i < kInputs; ++i) t.physical[i] = 0;
-    t.physical[kSelect] = VK_BACK;
-    t.physical[kStart] = VK_RETURN;
-    t.physical[kUp] = VK_UP;
-    t.physical[kRight] = VK_RIGHT;
-    t.physical[kDown] = VK_DOWN;
-    t.physical[kLeft] = VK_LEFT;
-    t.physical[kL2] = '1';
-    t.physical[kR2] = '3';
-    t.physical[kL1] = 'Q';
-    t.physical[kR1] = 'E';
-    t.physical[kTriangle] = 'V';
-    t.physical[kCircle] = 'C';
-    t.physical[kCross] = 'X';
-    t.physical[kSquare] = 'Z';
-    return t;
-}
-
-void ReloadPlayKeys() {}
-void ReloadMenuKeys() {}
-void ReleaseMouseCapture() { ps2host::SetMouseCaptured(false); }
 void ApplyHudLayout() {}
 bool HdFontsEnabled() { return ps2host::SettingOn("hd_fonts", true); }
 void SetHdFontsEnabled(bool on) { ps2host::SetSetting("hd_fonts", on ? "on" : "off"); }
@@ -172,9 +127,10 @@ void RegisterGameOverrides() {
     // Built-in HD texture pack mod: GPU upscaler (4x/2x) with mipmaps and AF.
     ps2host::texture_pack::SetUpscaleAvailable(true);
 
-#ifdef DEIMOS_ENABLE_AC2_HOOKS
-    // TODO(deimos): Port each module's SLUS_202.49 addresses and enable one by one.
     ac2::RegisterControlOverrides();
+
+#ifdef DEIMOS_ENABLE_AC2_HOOKS
+    // TODO(deimos): Port each remaining module's SLUS_202.49 addresses and enable one by one.
     ac2::RegisterHdFontOverrides();
     ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterFastSaveOverrides();

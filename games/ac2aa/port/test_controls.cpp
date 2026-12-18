@@ -1,10 +1,11 @@
 /*
- * Unit tests for games/ac2/port/controls.cpp (native mouse camera & input mapping).
+ * Unit tests for games/ac2aa/port/controls.cpp (native mouse camera, Modern
+ * twin-stick controller layout, and input mapping for SLUS_202.49).
  *
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
  *       -Iengine/host/include -Iengine/runtime/include \
- *       games/ac2/port/controls.cpp games/ac2/port/test_controls.cpp \
+ *       games/ac2aa/port/controls.cpp games/ac2aa/port/test_controls.cpp \
  *       -o /tmp/test_controls && /tmp/test_controls
  */
 
@@ -37,11 +38,12 @@ ps2host::HostMouseState g_mouse{};
 u64 g_frame = 100;
 bool g_focused = true;
 bool g_mouse_captured = false;
-int g_f0013e9d0_calls = 0;
+int g_f001448e8_calls = 0;
+void (*g_controller_filter)(ps2host::HostPadState*) = nullptr;
 u16 (*g_keyboard_mapper)() = nullptr;
 std::set<int> g_keys_down;
-void (*g_on_f001030a0)() = nullptr;
-u16 g_last_f00138ab8_buttons = 0;
+void (*g_on_f00103ed8)() = nullptr;
+u16 g_last_f0013e6d8_buttons = 0;
 
 float ReadF32(u32 addr) {
     const u32 bits = u32(g_mem.Read(addr, 4));
@@ -69,22 +71,22 @@ void Expect(bool cond, const char* expr, int line) {
 
 }  // namespace
 
-void F_00102AC8(lifted::Context&) {}
-void F_001030A0(lifted::Context&) {
-    if (g_on_f001030a0) g_on_f001030a0();
+void F_00103830(lifted::Context&) {}
+void F_00103ED8(lifted::Context&) {
+    if (g_on_f00103ed8) g_on_f00103ed8();
 }
-void F_0013E9D0(lifted::Context&) { ++g_f0013e9d0_calls; }
+void F_001448E8(lifted::Context&) { ++g_f001448e8_calls; }
 
-void F_00138AB8(lifted::Context& c) {
-    g_last_f00138ab8_buttons = u16(c.r[5]);
-    // Mirror AC2's real call chain: F_00138AB8 calls F_0013E9D0(ac_base).
+void F_0013E6D8(lifted::Context& c) {
+    g_last_f0013e6d8_buttons = u16(c.r[5]);
+    // Mirror AC2:AA's real call chain: F_0013E6D8 calls F_001448E8(ac_base).
     lifted::Context pitch_ctx = c;
-    pitch_ctx.r[4] = 0x002BB8F0u + u32(c.r[4]) * 0x38E0u;
-    auto it = g_overrides.find(0x0013E9D0u);
+    pitch_ctx.r[4] = 0x00306F40u + u32(c.r[4]) * 0x3CA0u;
+    auto it = g_overrides.find(0x001448E8u);
     if (it != g_overrides.end()) {
         it->second(pitch_ctx);
     } else {
-        F_0013E9D0(pitch_ctx);
+        F_001448E8(pitch_ctx);
     }
 }
 
@@ -121,7 +123,7 @@ const char* FunctionName(u32) { return nullptr; }
 
 void Override(u32 address, GuestFunction function, const char*) { g_overrides[address] = function; }
 
-void SetControllerFilter(void (*)(HostPadState*)) {}
+void SetControllerFilter(void (*filter)(HostPadState*)) { g_controller_filter = filter; }
 void SetKeyboardMapper(u16 (*mapper)()) { g_keyboard_mapper = mapper; }
 void AddPortOptions(const std::vector<PortOption>&) {}
 
@@ -179,16 +181,16 @@ void TestShouldResetStateTimer() {
 
 void TestMouseCameraPreservesActiveStateTimer() {
     ac2::RegisterControlOverrides();
-    auto it_input = g_overrides.find(0x00138AB8u);
-    auto it_pitch = g_overrides.find(0x0013E9D0u);
+    auto it_input = g_overrides.find(0x0013E6D8u);
+    auto it_pitch = g_overrides.find(0x001448E8u);
     EXPECT(it_input != g_overrides.end());
     EXPECT(it_pitch != g_overrides.end());
     if (it_input == g_overrides.end() || it_pitch == g_overrides.end()) return;
 
-    constexpr u32 kAc0 = 0x002BB8F0u;
-    constexpr u32 kCam0 = 0x002B6080u;
-    constexpr u32 kGameState = 0x002B67D0u;
-    constexpr u32 kPitchConsts = 0x004299C8u;
+    constexpr u32 kAc0 = 0x00306F40u;
+    constexpr u32 kCam0 = 0x002FC800u;
+    constexpr u32 kGameState = 0x002FD2F0u;
+    constexpr u32 kPitchConsts = 0x0049A1B8u;
 
     // Set up controllable player 0 in mission.
     g_mem.Write(kGameState + 0x132u, 0u, 1);  // game_mode = single player
@@ -207,7 +209,7 @@ void TestMouseCameraPreservesActiveStateTimer() {
         lifted::Context c{};
         c.r[4] = 0u;           // player 0
         c.r[5] = 0u;           // buttons
-        c.r[31] = 0x001089DCu; // kRaSingleMain
+        c.r[31] = 0x00109E08u; // kRaSingleMain
         it_input->second(c);
     };
 
@@ -241,7 +243,7 @@ void TestMouseCameraPreservesActiveStateTimer() {
         EXPECT(ReadF32(kAc0 + 0x64u) != yaw_before);
         EXPECT(u32(g_mem.Read(kAc0 + 0xCE4u, 4)) == timer_before);
     }
-    EXPECT(g_f0013e9d0_calls > 0);
+    EXPECT(g_f001448e8_calls > 0);
 }
 
 void TestShouldUseMissionKeyboardMode() {
@@ -257,14 +259,14 @@ void TestShouldUseMissionKeyboardMode() {
 void TestArenaDefeatEnablesMenuKeys() {
     using namespace ps2host::bindings;
     ac2::RegisterControlOverrides();
-    auto it_input = g_overrides.find(0x00138AB8u);
+    auto it_input = g_overrides.find(0x0013E6D8u);
     EXPECT(it_input != g_overrides.end());
     EXPECT(g_keyboard_mapper != nullptr);
     if (it_input == g_overrides.end() || !g_keyboard_mapper) return;
 
-    constexpr u32 kAc0 = 0x002BB8F0u;
-    constexpr u32 kCam0 = 0x002B6080u;
-    constexpr u32 kGameState = 0x002B67D0u;
+    constexpr u32 kAc0 = 0x00306F40u;
+    constexpr u32 kCam0 = 0x002FC800u;
+    constexpr u32 kGameState = 0x002FD2F0u;
 
     auto step_ac_input = [&](u32 ra) {
         ++g_frame;
@@ -283,14 +285,14 @@ void TestArenaDefeatEnablesMenuKeys() {
         return mask;
     };
 
-    // Live Arena battle (game_mode=2, mission_state=0): mission keyboard mode
+    // Live 1P VS COM battle (game_mode=2, mission_state=0): mission keyboard mode
     // only emits Start (Esc/Enter) and Select (M) at the DBC pad level.
-    g_mem.Write(kGameState + 0x132u, 2u, 1);  // Arena
+    g_mem.Write(kGameState + 0x132u, 2u, 1);  // 1P VS COM
     g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
     g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
     g_mem.Write(kAc0 + 0x04u, 5000u, 4);      // AP > 0
     g_mem.Write(kCam0 + 0x00u, 0u, 1);        // 3rd-person camera
-    step_ac_input(0x001089DCu);               // kRaSingleMain
+    step_ac_input(0x00109E08u);               // kRaSingleMain
     EXPECT(g_mouse_captured);
     EXPECT(map_key('X') == 0u);
     EXPECT(map_key('C') == 0u);
@@ -298,12 +300,11 @@ void TestArenaDefeatEnablesMenuKeys() {
     EXPECT(map_key('M') == Bit(kSelect));
     EXPECT(map_key(VK_ESCAPE) == Bit(kStart));
 
-    // Arena defeat (mission_state=5): F_00108338 keeps calling F_00138AB8 from
-    // kRaSingleMain while F_0012B600 displays HUD slot 26 (Retry/Exit/Replay)
-    // and polls raw Cross (0x4000), Circle (0x2000), and Select (0x0001).
+    // Post-battle defeat (mission_state=5): F_001083B0 keeps calling F_0013E6D8
+    // via F_00109CF8 while post-battle prompt polls raw Cross/Circle/Select.
     g_mem.Write(kGameState + 0x11Du, 5u, 1);  // mission_state = post-battle
     g_mem.Write(kAc0 + 0x04u, 0u, 4);         // AP = 0 (defeated)
-    step_ac_input(0x001089DCu);
+    step_ac_input(0x00109E08u);
     EXPECT(!g_mouse_captured);
     EXPECT(map_key('X') == Bit(kCross));
     EXPECT(map_key(VK_SPACE) == Bit(kCross));
@@ -312,28 +313,28 @@ void TestArenaDefeatEnablesMenuKeys() {
     EXPECT(map_key(VK_BACK) == Bit(kSelect));
 
     // Repeated frames in mission_state=5 must stay in menu mode (no relapse).
-    step_ac_input(0x001089DCu);
+    step_ac_input(0x00109E08u);
     EXPECT(map_key('X') == Bit(kCross));
     EXPECT(map_key('C') == Bit(kCircle));
 
     // 2P Splitscreen VS post-battle prompt (game_mode=3, kRaVsMain, state=5).
     g_mem.Write(kGameState + 0x132u, 3u, 1);  // 2P VS
     g_mem.Write(kGameState + 0x11Du, 5u, 1);  // post-battle prompt
-    step_ac_input(0x00109B78u);               // kRaVsMain
+    step_ac_input(0x00109F90u);               // kRaVsMain
     EXPECT(map_key('X') == Bit(kCross));
     EXPECT(map_key('C') == Bit(kCircle));
     EXPECT(map_key(VK_BACK) == Bit(kSelect));
 
-    // Retrying the Arena match transitions through state 3 (fade out) back to
+    // Retrying the battle transitions through state 3 (fade out) back to
     // state 0 (live), restoring mission keyboard mode immediately.
     g_mem.Write(kGameState + 0x132u, 2u, 1);
     g_mem.Write(kGameState + 0x11Du, 3u, 1);
-    step_ac_input(0x001089DCu);
+    step_ac_input(0x00109E08u);
     EXPECT(map_key('X') == Bit(kCross));
 
     g_mem.Write(kGameState + 0x11Du, 0u, 1);
     g_mem.Write(kAc0 + 0x04u, 5000u, 4);
-    step_ac_input(0x001089DCu);
+    step_ac_input(0x00109E08u);
     EXPECT(g_mouse_captured);
     EXPECT(map_key('X') == 0u);
     EXPECT(map_key('C') == 0u);
@@ -344,7 +345,7 @@ void TestArenaDefeatEnablesMenuKeys() {
     g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
     g_mem.Write(kGameState + 0x11Cu, 1u, 1);  // input_locked = 1
     g_mem.Write(kGameState + 0x11Du, 0u, 1);  // live cutscene
-    step_ac_input(0x001089DCu);
+    step_ac_input(0x00109E08u);
     EXPECT(!g_mouse_captured);
     EXPECT(map_key(VK_ESCAPE) == Bit(kStart));
     EXPECT(map_key('X') == 0u);
@@ -381,17 +382,17 @@ void TestPauseMenuSelectAndAbortKeys() {
     EXPECT(map_pause('M') == 0u);
     EXPECT(map_pause(VK_BACK) == Bit(kSelect));
 
-    // End-to-end through PauseMenuOverride (F_001030A0): releases mouse capture
+    // End-to-end through PauseMenuOverride (F_00103ED8): releases mouse capture
     // and maps M, Backspace, X, Space, C, and Esc while inside the pause loop.
     ac2::RegisterControlOverrides();
-    auto it_pause = g_overrides.find(0x001030A0u);
+    auto it_pause = g_overrides.find(0x00103ED8u);
     EXPECT(it_pause != g_overrides.end());
     EXPECT(g_keyboard_mapper != nullptr);
     if (it_pause == g_overrides.end() || !g_keyboard_mapper) return;
 
     static bool checked_inside_pause = false;
     checked_inside_pause = false;
-    g_on_f001030a0 = [] {
+    g_on_f00103ed8 = [] {
         checked_inside_pause = true;
         EXPECT(!g_mouse_captured);
         auto map_live = [](int vk) -> u16 {
@@ -410,7 +411,7 @@ void TestPauseMenuSelectAndAbortKeys() {
     };
     lifted::Context c{};
     it_pause->second(c);
-    g_on_f001030a0 = nullptr;
+    g_on_f00103ed8 = nullptr;
     EXPECT(checked_inside_pause);
 }
 
@@ -463,20 +464,20 @@ void TestLimiterReleaseKeyboardBinding() {
     EXPECT(map_play(rebound, ps2_default, 'X') == 0u);
     EXPECT(map_play(rebound, ps2_default, 'G') == 0u);
 
-    // End-to-end through AcInputUpdateOverride (F_00138AB8): holding X in live
-    // gameplay passes look_up | look_down | over_boost into F_00138AB8 while
+    // End-to-end through AcInputUpdateOverride (F_0013E6D8): holding X in live
+    // gameplay passes look_up | look_down | over_boost into F_0013E6D8 while
     // Ac2KeyboardMapper keeps X silent during live mission mode and restores X
     // as menu Cross once mission_state enters post-battle (5).
     ac2::RegisterControlOverrides();
     ac2::ReloadPlayKeys();
-    auto it_input = g_overrides.find(0x00138AB8u);
+    auto it_input = g_overrides.find(0x0013E6D8u);
     EXPECT(it_input != g_overrides.end());
     EXPECT(g_keyboard_mapper != nullptr);
     if (it_input == g_overrides.end() || !g_keyboard_mapper) return;
 
-    constexpr u32 kAc0 = 0x002BB8F0u;
-    constexpr u32 kCam0 = 0x002B6080u;
-    constexpr u32 kGameState = 0x002B67D0u;
+    constexpr u32 kAc0 = 0x00306F40u;
+    constexpr u32 kCam0 = 0x002FC800u;
+    constexpr u32 kGameState = 0x002FD2F0u;
 
     g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
     g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
@@ -490,13 +491,13 @@ void TestLimiterReleaseKeyboardBinding() {
     ++g_frame;
     g_keys_down.clear();
     g_keys_down.insert('X');
-    g_last_f00138ab8_buttons = 0;
+    g_last_f0013e6d8_buttons = 0;
     lifted::Context c{};
     c.r[4] = 0u;
     c.r[5] = 0u;
-    c.r[31] = 0x001089DCu;  // kRaSingleMain
+    c.r[31] = 0x00109E08u;  // kRaSingleMain
     it_input->second(c);
-    EXPECT(g_last_f00138ab8_buttons == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(g_last_f0013e6d8_buttons == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
     EXPECT(g_keyboard_mapper() == 0u);
 
     // Post-battle prompt: X reverts cleanly to menu Cross.
@@ -505,6 +506,140 @@ void TestLimiterReleaseKeyboardBinding() {
     it_input->second(c);
     EXPECT(g_keyboard_mapper() == Bit(kCross));
     g_keys_down.clear();
+}
+
+void TestModernTwinStickAndLeftStickDpadStrip() {
+    using namespace ps2host::bindings;
+    ac2::RegisterControlOverrides();
+    auto it_input = g_overrides.find(0x0013E6D8u);
+    EXPECT(it_input != g_overrides.end());
+    EXPECT(g_controller_filter != nullptr);
+    if (it_input == g_overrides.end() || !g_controller_filter) return;
+
+    constexpr u32 kAcBase = 0x00306F40u;
+    constexpr u32 kAcStride = 0x3CA0u;
+    constexpr u32 kCamBase = 0x002FC800u;
+    constexpr u32 kCamStride = 0x100u;
+    constexpr u32 kGameState = 0x002FD2F0u;
+
+    auto write_default_masks = [&](u32 player) {
+        const u32 base = kAcBase + player * kAcStride + 0x730u;
+        g_mem.Write(base + 0x00u, Bit(kUp), 2);        // forward
+        g_mem.Write(base + 0x02u, Bit(kDown), 2);      // back
+        g_mem.Write(base + 0x04u, Bit(kLeft), 2);      // turn_left
+        g_mem.Write(base + 0x06u, Bit(kRight), 2);     // turn_right
+        g_mem.Write(base + 0x08u, Bit(kTriangle), 2);  // change_weapon
+        g_mem.Write(base + 0x0Au, Bit(kCross), 2);     // boost
+        g_mem.Write(base + 0x0Cu, Bit(kSquare), 2);    // fire_weapon
+        g_mem.Write(base + 0x0Eu, Bit(kCircle), 2);    // event_blade
+        g_mem.Write(base + 0x10u, Bit(kL1), 2);        // strafe_left
+        g_mem.Write(base + 0x12u, Bit(kR1), 2);        // strafe_right
+        g_mem.Write(base + 0x14u, Bit(kR2), 2);        // look_up
+        g_mem.Write(base + 0x16u, Bit(kL2), 2);        // look_down
+        g_mem.Write(base + 0x18u, Bit(kL3), 2);        // extension
+        g_mem.Write(base + 0x1Au, Bit(kR3), 2);        // over_boost
+    };
+
+    for (u32 p = 0; p < 2; ++p) {
+        g_mem.Write(kAcBase + p * kAcStride + 0x04u, 5000u, 4);
+        g_mem.Write(kCamBase + p * kCamStride + 0x00u, 0u, 1);
+        write_default_masks(p);
+    }
+    g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
+    g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
+
+    auto send_pad = [&](u32 player, u32 ra, ps2host::HostPadState pad) -> u16 {
+        ++g_frame;
+        pad.port = u8(player);
+        g_controller_filter(&pad);
+        // Simulate AC2:AA's F_001089F8 / F_001099C8 synthesizing D-pad bits
+        // from the left analog stick before calling F_0013E6D8.
+        const u16 incoming = u16(pad.buttons | ac2::SynthesizedLeftStickDpad(pad));
+        g_last_f0013e6d8_buttons = 0;
+        lifted::Context c{};
+        c.r[4] = player;
+        c.r[5] = incoming;
+        c.r[31] = ra;
+        it_input->second(c);
+        return g_last_f0013e6d8_buttons;
+    };
+
+    // Classic layout: left stick left stays D-pad Left (turn_left), untouched.
+    ps2host::SetSetting("controller_layout", "classic");
+    ps2host::SetSettingOn("invert_look_y", false);
+    {
+        ps2host::HostPadState pad{};
+        pad.sticks[2] = 0x00;  // LS left
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kLeft));
+    }
+
+    // Modern layout: left stick left MUST strip F_001089F8's synthesized D-pad
+    // Left (turn_left) and emit ONLY strafe_left (L1).
+    ps2host::SetSetting("controller_layout", "modern");
+    {
+        ps2host::HostPadState pad{};
+        pad.sticks[2] = 0x00;  // LS left
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kL1));
+
+        pad = ps2host::HostPadState{};
+        pad.sticks[2] = 0xFF;  // LS right -> strafe_right (R1), no turn_right
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kR1));
+
+        pad = ps2host::HostPadState{};
+        pad.sticks[3] = 0x00;  // LS up -> forward (Up)
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kUp));
+
+        pad = ps2host::HostPadState{};
+        pad.sticks[0] = 0xFF;  // RS right -> turn_right (Right)
+        pad.sticks[1] = 0x00;  // RS up -> look_up (R2)
+        EXPECT(send_pad(0, 0x00109E08u, pad) == u16(Bit(kRight) | Bit(kR2)));
+
+        // Invert Look Y flips right stick vertical look.
+        ps2host::SetSettingOn("invert_look_y", true);
+        EXPECT(send_pad(0, 0x00109E08u, pad) == u16(Bit(kRight) | Bit(kL2)));
+        ps2host::SetSettingOn("invert_look_y", false);
+
+        // Triggers & shoulders: R2=fire (Square), L2=blade (Circle),
+        // R1=swap (Triangle), L1=extension (L3), L3=overboost (R3), R3=center (R2|L2).
+        pad = ps2host::HostPadState{};
+        pad.r2 = 255;
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kSquare));
+
+        pad = ps2host::HostPadState{};
+        pad.l2 = 255;
+        EXPECT(send_pad(0, 0x00109E08u, pad) == Bit(kCircle));
+
+        pad = ps2host::HostPadState{};
+        pad.buttons = Bit(kR3);
+        EXPECT(send_pad(0, 0x00109E08u, pad) == u16(Bit(kR2) | Bit(kL2)));
+    }
+
+    // 2P Splitscreen Co-op (game_mode=4) and 2P VS (game_mode=3): Player 1 gets
+    // Modern twin-stick translation; 1P VS COM (game_mode=2) leaves AI P1 alone.
+    {
+        ps2host::HostPadState pad{};
+        pad.sticks[2] = 0x00;  // LS left -> strafe_left (L1) for human P1
+        g_mem.Write(kGameState + 0x132u, 4u, 1);  // 2P Co-op
+        EXPECT(send_pad(1, 0x00109F90u, pad) == Bit(kL1));
+
+        g_mem.Write(kGameState + 0x132u, 3u, 1);  // 2P VS
+        EXPECT(send_pad(1, 0x00109F90u, pad) == Bit(kL1));
+
+        g_mem.Write(kGameState + 0x132u, 2u, 1);  // 1P VS COM (P1 is AI)
+        EXPECT(send_pad(1, 0x00109E08u, pad) == Bit(kLeft));
+    }
+
+    // Replay playback call sites (0x00109DCC, 0x00109DF0, 0x00109F5C) pass through.
+    {
+        g_mem.Write(kGameState + 0x132u, 0u, 1);
+        ps2host::HostPadState pad{};
+        pad.sticks[2] = 0x00;
+        EXPECT(send_pad(0, 0x00109DCCu, pad) == Bit(kLeft));
+        EXPECT(send_pad(0, 0x00109F5Cu, pad) == Bit(kLeft));
+    }
+
+    ps2host::SetSetting("controller_layout", "classic");
 }
 
 }  // namespace
@@ -516,6 +651,7 @@ int main() {
     TestArenaDefeatEnablesMenuKeys();
     TestPauseMenuSelectAndAbortKeys();
     TestLimiterReleaseKeyboardBinding();
+    TestModernTwinStickAndLeftStickDpadStrip();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

@@ -80,6 +80,7 @@ add_custom_command(
 
 set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
     ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
     ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
     ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
@@ -102,7 +103,6 @@ set(DEIMOS_PORT_SOURCES
 # once its SLUS_202.49 addresses and memory layouts are mapped and verified.
 if(DEIMOS_ENABLE_AC2_HOOKS)
     list(APPEND DEIMOS_PORT_SOURCES
-        ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
         ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
         ${CMAKE_CURRENT_LIST_DIR}/fast_save.cpp
         ${CMAKE_CURRENT_LIST_DIR}/hd_fonts.cpp
