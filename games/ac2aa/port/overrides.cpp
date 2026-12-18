@@ -37,16 +37,18 @@
 #include "ps2host/settings.h"
 #include "ps2host/texture_pack.h"
 
-#ifdef DEIMOS_ENABLE_AC2_HOOKS
-extern void F_0026B320(lifted::Context& c);
+extern void F_002A5868(lifted::Context& c);
 
 namespace {
 
-/* Reference from Phobos (AC2 SLUS_200.14):
-   The FMV player's vblank handler (0x0026B350) kicks one GIF chain per field
-   through 0x0026B320; each draws the 640x448 movie frame into a 224-line
-   field. Port these addresses to SLUS_202.49 before enabling. */
-constexpr u32 kFmvOddFieldReturn = 0x0026B450u;
+/* SLUS_202.49 (AC2: Another Age):
+   The FMV player's vblank handler (0x002A5898) kicks one GIF chain per field
+   through 0x002A5868; each draws the 640x448 movie frame into a 224-line
+   field. When native MPEG-2 video HLE (sceMpeg*) is active, skip the 1,120-MB
+   GIF transfer; when falling back to emulated IPU (native_video=off), snap the
+   odd-field sprite's V coordinates (0x18..0x1C18 -> 0x08..0x1C08) so both
+   fields sample the same lines without vertical shake. */
+constexpr u32 kFmvOddFieldReturn = 0x002A5998u;
 constexpr u32 kFmvOddSpriteUv = 0x1A4A0u;
 constexpr u32 kFieldLine = 16u << 16;
 
@@ -64,11 +66,11 @@ void FmvFieldKickOverride(lifted::Context& c) {
             mem.Write(uv + 0x20, end - kFieldLine, 4);
         }
     }
-    F_0026B320(c);
+    F_002A5868(c);
 }
 
 }  // namespace
-#else
+#ifndef DEIMOS_ENABLE_AC2_HOOKS
 // Stubs for settings_panel.cpp and widescreen.cpp while the remaining AC2
 // guest-address modules (hd_fonts, high_fps) are not yet ported to
 // SLUS_202.49. Remove each block when its module is added back to
@@ -89,22 +91,21 @@ void HighFpsOnLockReticleProject(std::uint32_t, std::uint32_t, std::uint32_t) {}
 #endif
 
 void RegisterGameOverrides() {
-#ifdef DEIMOS_ENABLE_AC2_HOOKS
-    // TODO(deimos): Map SLUS_202.49 FMV field kick and libmpeg addresses.
-    ps2host::Override(0x0026B320u, FmvFieldKickOverride, "AC2 FMV: both fields from the same lines (no shake)");
+    // SLUS_202.49 FMV field kick (odd-field UV shake fix + native video fast path)
+    // and Sony SDK 2.1 libmpeg (sceMpeg*) native progressive YUV420 video HLE.
+    ps2host::Override(0x002A5868u, FmvFieldKickOverride, "AC2:AA FMV: both fields from the same lines (no shake)");
 
     ps2host::SessionSetting("native_video", "on");
-    ps2host::RegisterSceMpegFunction("sceMpegInit", 0x0028EA78u);
-    ps2host::RegisterSceMpegFunction("sceMpegCreate", 0x0028EAC8u);
-    ps2host::RegisterSceMpegFunction("sceMpegDelete", 0x0028ED08u);
-    ps2host::RegisterSceMpegFunction("sceMpegGetPicture", 0x0028ED48u);
-    ps2host::RegisterSceMpegFunction("sceMpegGetPictureRAW8", 0x0028ED90u);
-    ps2host::RegisterSceMpegFunction("sceMpegSetDecodeMode", 0x0028EE28u);
-    ps2host::RegisterSceMpegFunction("sceMpegIsEnd", 0x0028EE60u);
-    ps2host::RegisterSceMpegFunction("sceMpegIsRefIErr", 0x0028EE70u);
-    ps2host::RegisterSceMpegFunction("sceMpegReset", 0x0028EE80u);
-    ps2host::RegisterSceMpegFunction("sceMpegAddCallback", 0x0028EF28u);
-#endif
+    ps2host::RegisterSceMpegFunction("sceMpegInit", 0x002C8E08u);
+    ps2host::RegisterSceMpegFunction("sceMpegCreate", 0x002C8EB0u);
+    ps2host::RegisterSceMpegFunction("sceMpegDelete", 0x002C90F0u);
+    ps2host::RegisterSceMpegFunction("sceMpegGetPicture", 0x002C9130u);
+    ps2host::RegisterSceMpegFunction("sceMpegGetPictureRAW8", 0x002C9178u);
+    ps2host::RegisterSceMpegFunction("sceMpegSetDecodeMode", 0x002C9210u);
+    ps2host::RegisterSceMpegFunction("sceMpegIsEnd", 0x002C9248u);
+    ps2host::RegisterSceMpegFunction("sceMpegIsRefIErr", 0x002C9258u);
+    ps2host::RegisterSceMpegFunction("sceMpegReset", 0x002C9268u);
+    ps2host::RegisterSceMpegFunction("sceMpegAddCallback", 0x002C9310u);
 
     // AC2: Another Age ships the same four IOP sound modules as AC2
     // (MODMIDI.IRX, MODHSYN.IRX, SDRDRV.IRX, FSIOPSND.IRX). Set

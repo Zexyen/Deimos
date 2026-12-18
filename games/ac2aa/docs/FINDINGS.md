@@ -19,6 +19,31 @@ Initial binary and disc inspection for **Deimos** (*Armored Core 2: Another Age*
 - **Boot & SDK:** Uses PS2 SDK 2.1 original BIOS alarm syscalls (`0x18` `SetAlarm`, `0x19` `ReleaseAlarm`, `-0x1E` `iSetAlarm`, `-0x1F` `iReleaseAlarm` rather than later `libkernl` `0xFC`-`0xFF`), SDK 2.1 synchronous `fileio` (`0x80000001` `open` puts `flags` at `+0x00`, `mode` at `+0x04`, `path` at `+0x08`, and `read` passes a `ReadData*` at `+0x0C`), and 64-byte DMA block alignment on `sceSdVoiceTrans` return values (`(size + 63) & ~63`, verified in `IOP/LIBSD.IRX` and checked strictly by `F_002AE0A0` when loading SE/BGM banks). With these wired in `ps2-port-engine`, `SLUS_202.49` lifts 5,227 / 5,231 functions (4 refused: 2 unmodelled `cfc2`, 1 `vsqi.xyzw`, 1 `vlqi.xyzw`), discovers 18 VU programs, opens `MOVIE\OPENING.PSS` and `MOVIE\TITLE.PSS`, and enters the menus and missions with full audio.
 - **Audio stack (`FSIOPSND` `0x1010`, `FSIOPAPM` `0x1234`, `SDRDRV` `0x80000701`):** AC2:AA's `FSIOPSND.IRX` drives its 240 Hz sequencer/synth tick with a 32-bit `TC_SYSCLOCK` hard timer (`SetTimerHandler` at `USec2SysClock(4167)` = exact 4,167 µs rather than AC2's 66 HBLANK lines), adds five RPCs beyond AC2 (`0x0110` `fsSnd_GetHdAdsr`, `0x0120` `fsSnd_SetHdAdsr`, `0x1090` `sceHSyn_GetChStat`, `0x1100` `sceHSyn_MSGetVoiceStateByID`, `0x2080` relative tempo via `sceMidi_MidiGetAbsoluteTempo`/`sceMidi_MidiSetRelativeTempo`), initializes both Core 0 (`0x1DFFFF`, `MMIX 0x0FC0`) and Core 1 (`0x1FFFFF`, `MMIX 0x0FCC`), and uses `0x0FFC`/`0x0FCC` for `0x3080`. Mission briefing voices use `FSIOPAPM.IRX` (`0x1234`) streaming mono 44.1 kHz `VAGp` ADPCM clips from `ADPCM/BRIEF*.VVV`. `ADS/ADS0000.ADX`..`ADS0031.ADX` use Sony `SShd`/`SSbd` 48 kHz stereo PCM identical to AC2.
 
+## FMV player & `libmpeg` (`SLUS_202.49`)
+
+- **FMV GIF field kick & vblank handler:**
+  - `0x002A5868`: GIF DMA channel 2 kick (`D2_TADR = a0 & 0x0FFFFFFF`, `D2_CHCR = 0x105`)
+  - `0x002A5898`: FMV vblank handler (reads `GS_CSR` field bit, kicks even field at `s0 + 0x1AB40` from `0x002A5954` with return `0x002A595C`, and odd field at `s0 + 0x40` from `0x002A5990` with return `0x002A5998`)
+  - `0x002A4BC8`: FMV DMA packet builder (1,120 16x16 macroblock transfers = `0x1A400` bytes; odd-field sprite UV0/UV1 sit at `+0x1A4A0` / `+0x1A4C0` with `V = 0x18..0x1C18`)
+  - `0x002A4158` -> `0x002A73A0` -> `0x002C90F0`: FMV teardown terminates decoder threads, removes handlers, and calls `sceMpegDelete`
+- **Sony SDK 2.1 `libmpeg` (`PsIIlibmpeg 2100`):**
+  - `0x002C8E08` `sceMpegInit`
+  - `0x002C8EB0` `sceMpegCreate`
+  - `0x002C90F0` `sceMpegDelete`
+  - `0x002C9130` `sceMpegGetPicture`
+  - `0x002C9178` `sceMpegGetPictureRAW8`
+  - `0x002C9210` `sceMpegSetDecodeMode`
+  - `0x002C9248` `sceMpegIsEnd`
+  - `0x002C9258` `sceMpegIsRefIErr`
+  - `0x002C9268` `sceMpegReset`
+  - `0x002C9310` `sceMpegAddCallback`
+  - (`0x002C85C8` is `sceMpegAddStrCallback`, kept lifted alongside `sceMpegDemuxPssRing` so guest PSS audio streaming to SPU2 Core 0 stays native to the game.)
+
+## Graphics & resolution scaling (`1x`–`6x`)
+
+- **Framebuffers & RTTs:** AC2:AA renders menus and 3D gameplay in interlaced field mode (`640x224` per field, `FBP 0x00` / `0x46`, `FBW=10`, `PSMCT32`, `ZBUF 0x8C` `PSMZ24`). During missions it uses two small RTT passes: `FBP 0x1DA` (`FBW=4`, `256x256` `PSMCT16`, `tbp 0x3B40`) for the AC's projected ground shadow silhouette, and `FBP 0x1E0` (`FBW=1`, `64x64` `PSMCT32`, `tbp 0x3C00`, with `ZBUF 0x1DE` `PSMZ24`) for the metallic AC reflection map.
+- **`255`-divided 2D sprite UV convention:** FromSoftware's 2D sprite emitter divides texel extents `0..256` by `255.0` rather than `256.0`, producing `st = 256/255 = 1.00392` on 64-line title strips (`1024x64` `tbp 0x1A40`, `CLAMP=REPEAT`) and bottom-row HUD glyphs (`24/24`, `C`, `H`, `17"`), as well as `128/255`, `220/255`, and `232/255` on 1:1 HUD atlas sprites (`SMALL MISSILE`, `ARM UNIT R`, `199/`). At `1x` the last GS pixel center stays inside the sprite's intended texel span; at `>=2x`/`>=4x` sub-pixels crossed `1.0` (wrapping to row 0 under `REPEAT` and producing horizontal seams across the `ANOTHER AGE` title logo) or stepped 1 texel into the adjacent HUD atlas glyph. Fixed in `engine/gpu/src/gs_renderer.cpp` (`VulkanGsRenderer::DrawTriangles` non-target sprite range fitting) and verified across `1x`–`6x` plus live `--setting-at` / F9 Settings Panel switching.
+
 ## IOP modules
 
 On disc under `IOP/`:
@@ -37,7 +62,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `sound/*` (`FSIOPSND`, `FSIOPAPM`, `MODMIDI`, `MODHSYN`, `SDRDRV`, native mixer) | Active | Native host drivers for all 5 IOP sound modules (`0x1010`, `0x1234` VAGp ADPCM briefing voices, `0x80000701`); set `AC2AA_SOUND_VM=1` to fall back to IOP VM |
 | `prompts.cpp` | Active | Host-side controller/keyboard prompt detection, 64×64 button prompt atlas (`54d45c3933f86c95-3501a0753e54416f-00001994`), and `SLUS_202.49` Key Assign RAM patching (`0x004988E8`, `0x004D9C10`–`0x004D9C78`) |
 | `controls.cpp` (mouse look, modern twin-stick, keyboard maps) | Active | Mapped to `SLUS_202.49` (`F_0013E6D8`, `F_001448E8`, `F_00103ED8`, `F_00103830`) with AC2:AA left-stick D-pad stripping and 2P Co-op (`game_mode == 4`) support |
-| `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Needs `SLUS_202.49` addresses | Gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Active | Mapped to `SLUS_202.49` (`0x002A5868` field kick, `0x002C8E08`–`0x002C9310` `libmpeg`); progressive GPU YUV420 active with shake-free IPU fallback |
 | `widescreen.cpp` | Active | Arbitrary aspect ratio (Hor+ / Vert+ / custom `W:H`), 3D projection, HUD/VS layout, extended/centered menus, and FMV 4:3 pillarboxing mapped to `SLUS_202.49` |
 | `high_fps.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `hd_fonts.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
