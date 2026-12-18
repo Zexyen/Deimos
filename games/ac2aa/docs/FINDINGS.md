@@ -16,6 +16,7 @@ Initial binary and disc inspection for **Deimos** (*Armored Core 2: Another Age*
   - Single `PT_LOAD` segment: `vaddr = 0x00100000`, `filesz = 0x3D9EE4`, `memsz = 0x1C58530` (ends at `0x01D58530`)
   - Scratch / stack layout in `game.json`: `scratch = 0x01D90000`, `stack_top = 0x01F00000`
 - **Data archive:** `AC25DATA.BIN` (1,143,963,648 bytes), `ADPCM/BRIEF.VVV`, `ADPCM/BRIEFE.VVV`, `ADS/ADS0000.ADX`..`ADS0031.ADX`, `MOVIE/`
+- **Boot & SDK:** Uses PS2 SDK 2.1 original BIOS alarm syscalls (`0x18` `SetAlarm`, `0x19` `ReleaseAlarm`, `-0x1E` `iSetAlarm`, `-0x1F` `iReleaseAlarm` rather than later `libkernl` `0xFC`-`0xFF`). With those wired in `ps2-port-engine`, `SLUS_202.49` lifts 5,227 / 5,231 functions (4 refused: 2 unmodelled `cfc2`, 1 `vsqi.xyzw`, 1 `vlqi.xyzw`), discovers 18 VU programs, boots past `AC25DATA.BIN` init, and renders frames on the Vulkan GS backend.
 
 ## IOP modules
 
