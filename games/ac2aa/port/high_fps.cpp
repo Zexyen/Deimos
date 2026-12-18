@@ -1,37 +1,48 @@
 /*
- * Armored Core 2: high frame rate and unlocked frame rate support.
+ * Armored Core 2: Another Age (Deimos): high frame rate and unlocked frame
+ * rate support.
  *
- * AC2's single-player mission / Arena / replay loop (F_00108338) steps at a
- * fixed 60 Hz (59.94 Hz NTSC) — one simulation step per VBlank (F_0010A8B8).
+ * AC2:AA's single-player mission / Arena / replay loop (F_001083B0) steps at a
+ * fixed 60 Hz (59.94 Hz NTSC) — one simulation step per VBlank (F_0010AE08).
  * Above 60 FPS (120, 144, display refresh, or unlocked):
  *   - Non-step pictures skip all simulation updates (by temporarily holding
- *     AC2's own freeze-step counter gp+0xFFFFB214 = 1, skipping pad edge
- *     polling, SoundTick/BgmPoll, and gating fade/HUD/message timers) while
- *     running the full 3D + HUD render pipeline.
- *   - All high-FPS pictures defer the primary 3D VIF1 build (F_0012CA78 at
- *     0x00108494, which copies bone+0x40 -> bone+0x00 and builds the VIF1
- *     chain for terrain, enemies, ACs, and AC parts) and dynamic object list
- *     build (F_0012B5D0 at 0x00108ADC) until right before SceneRender
- *     (F_0012B600), after collision (F_0014F260) has finished on 100%
- *     canonical simulation state.
- *   - Immediately before 3D rendering, the camera (0x002B5A00 View,
- *     0x002B5A80 InvViewRot, 0x002B5C00 / 0x002B5D80 ViewProj = View * Proj),
- *     ACs, AC weapon/arm parts, AC FCS/lock-on transforms & target slots,
- *     dynamic scene objects, enemies, bone hierarchies, booster/attached
- *     effect matrices (*(entry+0x20) for flags & 0xC0), and active
- *     particles/projectiles (+0x80/+0x60/+0x90/+0xA0) are interpolated between
- *     the last two simulation steps at ps2host::HighFpsPictureTime(). Lock-on
- *     reticle smoothing (F_00159080 slot+0x70/+0x74) advances once per 60 Hz
- *     step on canonical projections and interpolates smoothly across both step
- *     and non-step frames without snapping to unsmoothed coordinates.
+ *     AC2:AA's own freeze-step counter gp+0xFFFFA79C = 1 so game_state+0x13C
+ *     becomes 0, skipping pad polling/edges, PauseCheck, SoundTick/BgmPoll,
+ *     and gating fade/HUD/message timers) while running the full 3D + HUD
+ *     render pipeline.
+ *   - All high-FPS pictures defer the VU1 camera upload (F_0010EEC0 on
+ *     gp+0xFFFFA808 at 0x001084DC), primary 3D VIF1 build (F_00134170 at
+ *     0x001084E8, which copies bone+0x40 -> bone+0x00 and builds the VIF1
+ *     chain for terrain, scene/prop objects, enemies, ACs, and 24 AC parts),
+ *     and dynamic object sort (F_00133E30 at 0x00108504) until right before
+ *     SceneRender (F_00130BD8), after collision (F_00157CD0) has finished on
+ *     100% canonical simulation state.
+ *   - Immediately before 3D rendering, the camera (0x002FC180 View,
+ *     0x002FC100 RenderView, 0x002FC200 InvViewRot, 0x002FC380 / 0x002FC500
+ *     ViewProj = View * Proj using 0x002FBF80), ACs, AC weapon/arm parts, AC
+ *     FCS/lock-on transforms & target slots, scene/prop/enemy objects, bone
+ *     hierarchies, booster/attached effect matrices (*(entry+0x20) for
+ *     flags & 0xC0), and active particles/projectiles (+0x80/+0x60/+0x90/+0xA0)
+ *     are interpolated between the last two simulation steps at
+ *     ps2host::HighFpsPictureTime().
  *   - Immediately after SceneRender finishes (after all VIF1 DMAs complete),
- *     all interpolated RAM is restored before per-mission hooks (F_0015B198)
- *     and the mission event script VM (F_001A82A0) run.
- *   - Leaving F_00108338 (menus, pause screen, loading, FMVs, 2P VS, cutscene
- *     skip) returns to native 60 Hz immediately.
+ *     all interpolated RAM is restored before F_001BA990, the mission event
+ *     script VM (F_001BAD98), and per-stage hooks (F_00168360) run.
+ *   - Because AC2:AA runs world-space markers/flares (F_00123C10 at 0x00108864)
+ *     and FCS/lock-on reticles (F_00163128 at 0x0010889C) AFTER Event VM and
+ *     StageHook, interpolated camera/object/AC/lock-slot transforms are briefly
+ *     re-placed around each of those two calls and restored immediately after.
+ *     Lock-on reticle smoothing across all three reticle modes (F_00163618,
+ *     F_00164098, F_00163298; slot+0x70/+0x74) advances once per 60 Hz step on
+ *     canonical projections and interpolates smoothly across step and non-step
+ *     frames without snapping to unsmoothed coordinates.
+ *   - Leaving F_001083B0 (menus, Garage, pause screen, loading, FMVs, 2P VS
+ *     F_001092E8, iLink/co-op game_mode 1 or 5, cutscene skip) returns to
+ *     native 60 Hz immediately.
  */
 
 #include "high_fps.h"
+#include "widescreen.h"
 
 #include <algorithm>
 #include <array>
@@ -49,35 +60,44 @@
 #include "ps2rt/generated.h"
 #include "ps2rt/lifted.h"
 
-extern void F_00101F10(lifted::Context& c);
-extern void F_0010C950(lifted::Context& c);
-extern void F_0010E1B0(lifted::Context& c);
-extern void F_00115078(lifted::Context& c);
-extern void F_0012B5D0(lifted::Context& c);
-extern void F_0012B600(lifted::Context& c);
-extern void F_0012CA78(lifted::Context& c);
-extern void F_00159080(lifted::Context& c);
-extern void F_00199AF8(lifted::Context& c);
-extern void F_00281BA0(lifted::Context& c);
+extern void F_00102BD0(lifted::Context& c);
+extern void F_001089F8(lifted::Context& c);
+extern void F_0010AE08(lifted::Context& c);
+extern void F_0010EEC0(lifted::Context& c);
+extern void F_00116628(lifted::Context& c);
+extern void F_00123C10(lifted::Context& c);
+extern void F_00130BD8(lifted::Context& c);
+extern void F_00130C60(lifted::Context& c);
+extern void F_00133E30(lifted::Context& c);
+extern void F_00134170(lifted::Context& c);
+extern void F_00163128(lifted::Context& c);
+extern void F_00163618(lifted::Context& c);
+extern void F_0019EAA0(lifted::Context& c);
+extern void F_0019F2A0(lifted::Context& c);
+extern void F_001A16D0(lifted::Context& c);
+extern void F_002AC610(lifted::Context& c);
+extern void F_002BACF8(lifted::Context& c);
 
 namespace ac2 {
 namespace {
 
-// Guest addresses.
-constexpr u32 kGameStateBase = 0x002B67D0u;
-constexpr u32 kMissionStateOffset = 0x11Du;
+// SLUS_202.49 guest addresses.
+constexpr u32 kGameStateBase = 0x002FD2F0u;
+constexpr u32 kMissionStateOffset = 0x11Du;  // +0x11D..0x123 fade/exit state
 constexpr u32 kFrameCounterOffset = 0x12Cu;
-constexpr u32 kGameModeOffset = 0x132u;
-constexpr u32 kMsgHideFlagOffset = 0x135u;  // 0x002B6905
+constexpr u32 kGameModeOffset = 0x132u;      // 1 or 5 = iLink/co-op (keep 60 Hz)
+constexpr u32 kReplayStateOffset = 0x133u;   // +0x133..0x134 mutated by F_00130C60
+constexpr u32 kMsgHideFlagOffset = 0x135u;   // 0x002FD425
 
-constexpr u32 kProjMatrixAddr = 0x002B5880u;
-constexpr u32 kViewMatrixAddr = 0x002B5A00u;
-constexpr u32 kInvViewRotAddr = 0x002B5A80u;
-constexpr u32 kViewProjMatrixAddr = 0x002B5C00u;
-constexpr u32 kRenderViewProjAddr = 0x002B5D80u;
+constexpr u32 kProjMatrixAddr = 0x002FBF80u;
+constexpr u32 kRenderViewAddr = 0x002FC100u;
+constexpr u32 kViewMatrixAddr = 0x002FC180u;
+constexpr u32 kInvViewRotAddr = 0x002FC200u;
+constexpr u32 kViewProjMatrixAddr = 0x002FC380u;
+constexpr u32 kRenderViewProjAddr = 0x002FC500u;
 
-constexpr u32 kAcArrayBase = 0x002BB8F0u;
-constexpr u32 kAcStructStride = 0x38E0u;
+constexpr u32 kAcArrayBase = 0x00306F40u;
+constexpr u32 kAcStructStride = 0x3CA0u;
 constexpr u32 kAcPitchOffset = 0x30u;
 constexpr u32 kAcPosOffset = 0x50u;
 constexpr u32 kAcYawOffset = 0x64u;
@@ -89,55 +109,87 @@ constexpr u32 kAcFcsOriginOffset = 0x120u;
 constexpr u32 kAcLockSlotBaseOffset = 0x130u;
 constexpr u32 kAcLockSlotStride = 0x80u;
 constexpr u32 kAcLockSlotCount = 12u;
-constexpr u32 kAcObjTableAddr = 0x002C2B00u;
-constexpr u32 kAcPartTableAddr = 0x002CE400u;
+constexpr u32 kAcObjTableAddr = 0x0031B380u;
+constexpr u32 kAcPartTableAddr = 0x00332580u;
+constexpr u32 kAcPartTableCount = 24u;  // 6 part tables x 4 ACs
 constexpr u32 kObjStride = 0x180u;
 constexpr u32 kBoneStride = 0x100u;
 
-constexpr u32 kParticleListAddr = 0x003C1780u;
-constexpr u32 kParticleMinAddr = 0x002D4D00u;
-constexpr u32 kParticleMaxAddr = 0x00353600u;
+constexpr u32 kParticleListAddr = 0x0043D500u;
+constexpr u32 kParticleMinAddr = 0x00342900u;
+constexpr u32 kParticleMaxAddr = 0x00372900u;  // 512 x 0x180
 
-constexpr u32 kHudSlotsAddr = 0x003C2AA0u;
+constexpr u32 kHudSlotsAddr = 0x0043E820u;
 constexpr u32 kHudSlotsBytes = 34u * 0x40u;
 
-constexpr u32 kMessageBoxBase = 0x003E8C80u;
-constexpr u32 kMessageShowFlagAddr = 0x003B8E83u;
+constexpr u32 kMessageBoxBase = 0x00459E00u;
+constexpr u32 kMessageShowFlagAddr = 0x0031A993u;
 
-constexpr u32 kStageHookTableAddr = 0x003CA170u;
-constexpr u32 kStageHookCount = 100u;
+constexpr u32 kStageHookTableAddr = 0x0044B8C0u;
+constexpr u32 kStageHookCount = 200u;
+constexpr u32 kStageDistortAmpAddr = 0x0044BC80u;  // 2 floats decayed by stages 72/74
 
-// GP-relative globals in F_00108338.
-constexpr u32 kGpStageFxCounter = 0xFFFFB1D0u;  // -0x4E30($gp)
-constexpr u32 kGpStageId = 0xFFFFB1E4u;         // -0x4E1C($gp)
-constexpr u32 kGpFreezeCounter = 0xFFFFB214u;
-constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
-constexpr u32 kGpAcCount = 0xFFFFB2B4u;
-constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
-constexpr u32 kGpSceneObjsPtr = 0xFFFFB2C0u;
-constexpr u32 kGpEnemyObjsPtr = 0xFFFFB2C8u;
-constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
-constexpr u32 kGpParticleCount = 0xFFFFB354u;
+// GP-relative globals in F_001083B0.
+constexpr u32 kGpStageId = 0xFFFFA764u;         // -0x589C($gp)
+constexpr u32 kGpFreezeCounter = 0xFFFFA79Cu;   // -0x5864($gp)
+constexpr u32 kGpVif1CamPtr = 0xFFFFA808u;      // -0x57F8($gp)
+constexpr u32 kGpVif1TerrainPtr = 0xFFFFA810u;  // -0x57F0($gp)
+constexpr u32 kGpAcCount = 0xFFFFA83Cu;         // -0x57C4($gp)
+constexpr u32 kGpActivePlayer = 0xFFFFA844u;    // -0x57BC($gp)
+constexpr u32 kGpSceneObjsPtr = 0xFFFFA854u;    // -0x57AC($gp)
+constexpr u32 kGpPropObjsPtr = 0xFFFFA858u;     // -0x57A8($gp)
+constexpr u32 kGpEnemyObjsPtr = 0xFFFFA85Cu;    // -0x57A4($gp)
+constexpr u32 kGpMapHeaderPtr = 0xFFFFA928u;    // -0x56D8($gp)
+constexpr u32 kGpParticleCount = 0xFFFFA9ACu;   // -0x5654($gp)
 
-// Call sites inside F_00108338, F_00159080, and stage 30/31 weather hooks.
-constexpr u32 kRaMissionPadEdge = 0x001084E8u;
-constexpr u32 kRaMissionDynObjBuild = 0x00108ADCu;
-constexpr u32 kRaMissionStageHook = 0x00108B14u;
-constexpr u32 kRaLockReticleProject = 0x00159118u;
-constexpr u32 kRaStage30Layer1 = 0x0015B6B4u;
-constexpr u32 kRaStage30Layer2 = 0x0015B80Cu;
-constexpr u32 kRaStage31Layer1 = 0x0015B9FCu;
-constexpr u32 kRaStage31Layer2 = 0x0015BB5Cu;
+// Call sites inside F_001083B0, lock-on reticle functions, and message box draw.
+constexpr u32 kRaMissionVsync = 0x00108480u;
+constexpr u32 kRaMissionVif1Cam = 0x001084DCu;
+constexpr u32 kRaMissionTerrainBuild = 0x001084E8u;
+constexpr u32 kRaMissionDynObjBuild = 0x00108504u;
+constexpr u32 kRaMissionPadUpdate = 0x00108530u;
+constexpr u32 kRaMissionPadEdge = 0x00108538u;
+constexpr u32 kRaMissionPauseCheck = 0x00108638u;
+constexpr u32 kRaMissionSoundTick = 0x001087E4u;
+constexpr u32 kRaMissionBgmPoll = 0x001087ECu;
+constexpr u32 kRaMissionSceneRender = 0x00108820u;
+constexpr u32 kRaMissionStageHook = 0x00108850u;
+constexpr u32 kRaMissionWorldMarkers = 0x00108864u;
+constexpr u32 kRaMissionFadeRender = 0x0010886Cu;
+constexpr u32 kRaMissionFcsRender = 0x0010889Cu;
+constexpr u32 kRaMissionHudRender = 0x001088DCu;
+constexpr u32 kRaMissionMsgRender = 0x00108920u;
 
-// Function addresses owned directly by high_fps.cpp or dispatched via lifted::Call.
-constexpr u32 kAddrPadEdge = 0x00101F10u;
-constexpr u32 kAddrWeatherSprite = 0x0010C950u;
-constexpr u32 kAddrDynObjBuild = 0x0012B5D0u;
-constexpr u32 kAddrStage30Weather = 0x0015B4F8u;
-constexpr u32 kAddrStage31Weather = 0x0015B830u;
-constexpr u32 kAddrMsgTextDraw = 0x00198D80u;
-constexpr u32 kAddrMsgBoxDraw = 0x00199098u;
-constexpr u32 kAddrGsSyncV = 0x00281BA0u;
+constexpr u32 kRaLockReticleProject0 = 0x00163688u;  // inside F_00163618
+constexpr u32 kRaLockReticleProject1 = 0x00164110u;  // inside F_00164098
+constexpr u32 kRaLockReticleProject2 = 0x00163340u;  // inside F_00163298
+
+constexpr u32 kRaMsgBoxState1 = 0x001A1794u;
+constexpr u32 kRaMsgBoxState2 = 0x001A1874u;
+constexpr u32 kRaMsgTextState2 = 0x001A1888u;
+constexpr u32 kRaMsgBoxState3 = 0x001A18D0u;
+
+// Guest function addresses.
+constexpr u32 kAddrPadEdge = 0x00102BD0u;
+constexpr u32 kAddrPauseCheck = 0x001089F8u;
+constexpr u32 kAddrVsyncSwap = 0x0010AE08u;
+constexpr u32 kAddrVif1Kick = 0x0010EEC0u;
+constexpr u32 kAddrHudRender = 0x00116628u;
+constexpr u32 kAddrWorldMarkers = 0x00123C10u;
+constexpr u32 kAddrSceneRender = 0x00130BD8u;
+constexpr u32 kAddrFadeRender = 0x00130C60u;
+constexpr u32 kAddrDynObjBuild = 0x00133E30u;
+constexpr u32 kAddrTerrainBuild = 0x00134170u;
+constexpr u32 kAddrFcsRender = 0x00163128u;
+constexpr u32 kAddrStage72Distort = 0x0016A0A0u;
+constexpr u32 kAddrStage74Distort = 0x0016A428u;
+constexpr u32 kAddrSoundTick = 0x0019EAA0u;
+constexpr u32 kAddrBgmPoll = 0x0019F2A0u;
+constexpr u32 kAddrMsgTextDraw = 0x001A08C0u;
+constexpr u32 kAddrMsgBoxDraw = 0x001A0BF0u;
+constexpr u32 kAddrMsgRender = 0x001A16D0u;
+constexpr u32 kAddrPadUpdate = 0x002AC610u;
+constexpr u32 kAddrGsSyncV = 0x002BACF8u;
 
 constexpr u32 kRamMin = 0x00100000u;
 constexpr u32 kRamMax = 0x01F80000u;
@@ -221,13 +273,16 @@ bool g_saved_frame_counter_valid = false;
 u32 g_gp = 0;
 u32 g_step_count = 0;
 
-// Deferred primary VIF1 build (terrain/enemies/ACs) and dynamic object build
-// so every 3D pass copies interpolated bone+0x40 -> bone+0x00 at the same t
-// after collision finishes on canonical state.
+// Deferred VU1 camera upload (gp[-0x57F8]), primary VIF1 build (F_00134170),
+// and object depth-sort (F_00133E30) so every 3D pass uses interpolated poses
+// at the same t after collision finishes on canonical state.
+bool g_has_deferred_vif1_cam = false;
 bool g_has_deferred_terrain_build = false;
+u64 g_deferred_terrain_a0 = 1ull;
+u64 g_deferred_terrain_a1 = 0ull;
 bool g_has_deferred_dynobj = false;
 
-// Camera snapshot state (from 0x002B5A00 View matrix).
+// Camera snapshot state (from 0x002FC180 View matrix).
 bool g_cam_has_prev = false;
 bool g_cam_has_curr = false;
 Mat4 g_cam_prev{};
@@ -242,10 +297,12 @@ bool g_cam_cut = false;
 // Placed camera backup.
 bool g_cam_placed = false;
 Mat4 g_cam_was_view{};
+Mat4 g_cam_was_rview{};
 Mat4 g_cam_was_inv{};
 Mat4 g_cam_was_vp{};
 Mat4 g_cam_was_rvp{};
 Mat4 g_cam_put_view{};
+Mat4 g_cam_put_rview{};
 Mat4 g_cam_put_inv{};
 Mat4 g_cam_put_vp{};
 Mat4 g_cam_put_rvp{};
@@ -260,19 +317,12 @@ std::unordered_map<u32, ParticleSample> g_part_prev, g_part_curr;
 std::unordered_map<u32, LockSlotSample> g_lock_slot_prev, g_lock_slot_curr;
 std::unordered_map<u32, LockReticleSmooth> g_lock_reticle_smooth;
 
-// Per-picture lock-on reticle smoothing coordination (F_00159080 / F_00123CC8).
+// Per-picture lock-on reticle smoothing coordination (F_00163128 / F_00125D60).
 bool g_picture_ran_step = false;
 float g_picture_t = 1.0f;
 u32 g_lock_reticle_stepped_bases[4]{};
 u32 g_lock_reticle_stepped_count = 0;
 bool g_in_lock_reticle_main = false;
-
-// Stage weather overlay animation counter snapshots (gp - 0x4E30), read by
-// stage 30 (F_0015B4F8) and stage 31 snow (F_0015B830) via F_0010C950.
-bool g_stage_fx_has_prev = false;
-bool g_stage_fx_has_curr = false;
-u32 g_stage_fx_prev = 0;
-u32 g_stage_fx_curr = 0;
 
 // Placed entity backup for PutBackScene().
 std::vector<PlacedMat4> g_placed_mats;
@@ -324,7 +374,7 @@ float WrapAnglePi(float a) {
 float AngleDelta(float a, float b) { return WrapAnglePi(b - a); }
 
 // True for affine rigid or non-uniformly scaled orthogonal 4x4 matrices
-// (including zero-scaled booster flames when off/ramping via F_0014B580).
+// (including zero-scaled booster flames when off/ramping).
 bool ScaledOrRigidMat4(const float* m) {
     for (int k = 0; k < 16; ++k) {
         if (!std::isfinite(m[k])) return false;
@@ -433,9 +483,9 @@ Mat4 BlendRigidMat4(const Mat4& a, const Mat4& b, float t) {
     return out;
 }
 
-// Interpolate scaled or rigid 4x4 matrices (such as AC booster flame matrices
-// written by F_0014B580): orthonormal rotation blend + linear axis-scale and
-// translation blend, including clean ignition/shutdown transitions from/to 0.
+// Interpolate scaled or rigid 4x4 matrices (such as AC booster flame matrices):
+// orthonormal rotation blend + linear axis-scale and translation blend,
+// including clean ignition/shutdown transitions from/to 0.
 Mat4 BlendScaledMat4(const Mat4& a, const Mat4& b, float t) {
     Mat4 out{};
     out.m[15] = 1.0f;
@@ -487,8 +537,8 @@ Mat4 BlendScaledMat4(const Mat4& a, const Mat4& b, float t) {
     return out;
 }
 
-// Match F_00123CC8 -> F_002764B0 (world vec4 * ViewProj -> 28.4 GS fixed-point)
-// and F_00159080's screen-bounds check (0x00159118..0x00159158).
+// Match F_00125D60 (world vec4 * RenderViewProj -> 28.4 GS fixed-point)
+// and lock-on reticle screen-bounds check.
 bool ProjectWorldToGs(const Mat4& vp, const float pos[4], s32& out_x, s32& out_y, s32& out_z) {
     float clip[4];
     for (int col = 0; col < 4; ++col) {
@@ -511,13 +561,13 @@ bool ProjectWorldToGs(const Mat4& vp, const float pos[4], s32& out_x, s32& out_y
     return (u32(out_x) <= 0xFFF0u) && (out_y >= 0 && out_y <= 0xFFF0) && (out_z >= 0);
 }
 
-s32 StepAc2ReticleSmooth(s32 prev, s32 raw) {
+s32 StepReticleSmooth(s32 prev, s32 raw) {
     const s32 delta = (raw - prev) >> 2;
     if (delta == 0) return raw;
     return s32(float(prev) + float(delta));
 }
 
-// Row-vector 4x4 matrix multiply: out = a * b (matches AC2's VP = V @ P).
+// Row-vector 4x4 matrix multiply: out = a * b (matches AC2:AA's VP = V @ P).
 Mat4 MulMat4(const Mat4& a, const Mat4& b) {
     Mat4 out{};
     for (int r = 0; r < 4; ++r) {
@@ -558,10 +608,6 @@ void ResetSnapshots() {
     g_picture_t = 1.0f;
     g_lock_reticle_stepped_count = 0;
     g_in_lock_reticle_main = false;
-    g_stage_fx_has_prev = false;
-    g_stage_fx_has_curr = false;
-    g_stage_fx_prev = 0;
-    g_stage_fx_curr = 0;
 }
 
 void PutBackScene() {
@@ -572,6 +618,7 @@ void PutBackScene() {
             }
         };
         restore(kViewMatrixAddr, g_cam_put_view, g_cam_was_view);
+        restore(kRenderViewAddr, g_cam_put_rview, g_cam_was_rview);
         restore(kInvViewRotAddr, g_cam_put_inv, g_cam_was_inv);
         restore(kViewProjMatrixAddr, g_cam_put_vp, g_cam_was_vp);
         restore(kRenderViewProjAddr, g_cam_put_rvp, g_cam_was_rvp);
@@ -634,17 +681,7 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
 void TakeDownScene(u32 gp) {
     ps2host::Memory& mem = ps2host::GuestMemory();
 
-    // 0. Stage weather animation counter (gp - 0x4E30, incremented at 0x00108BB0
-    //    after F_0012B600 / F_0015B198 on step frames).
-    const u32 stage_fx_counter = u32(mem.Read(gp + kGpStageFxCounter, 4));
-    if (g_stage_fx_has_curr) {
-        g_stage_fx_prev = g_stage_fx_curr;
-        g_stage_fx_has_prev = true;
-    }
-    g_stage_fx_curr = stage_fx_counter;
-    g_stage_fx_has_curr = true;
-
-    // 1. Camera (0x002B5A00 View matrix).
+    // 1. Camera (0x002FC180 View matrix).
     Mat4 view{};
     if (ReadMat4(kViewMatrixAddr, view) && ShapedMat4(view.m)) {
         const Vec3 eye = ExtractViewEye(view);
@@ -683,7 +720,7 @@ void TakeDownScene(u32 gp) {
         g_cam_cut = true;
     }
 
-    // 2. ACs, AC weapon/arm parts, dynamic scene objects, enemies, and bones.
+    // 2. ACs, AC weapon/arm parts, scene/prop/enemy objects, and bones.
     g_mat_prev.swap(g_mat_curr);
     g_mat_curr.clear();
     g_scaled_mat_prev.swap(g_scaled_mat_curr);
@@ -698,13 +735,12 @@ void TakeDownScene(u32 gp) {
     const s32 ac_count = s32(mem.Read(gp + kGpAcCount, 4));
     if (ac_count > 0) {
         CaptureObjectArray(mem, kAcObjTableAddr, u32(std::min(ac_count, 8)));
-        // 6 AC part tables x 2 ACs (0x002CE400..0x002CF5FF); 0x002CF600+ is AC shadows.
-        CaptureObjectArray(mem, kAcPartTableAddr, 12u);
+        // 6 AC part tables x 4 ACs (0x00332580..0x0033497F).
+        CaptureObjectArray(mem, kAcPartTableAddr, kAcPartTableCount);
 
-        // AC struct transforms & FCS lock-on state read by F_00158F50
-        // (F_00159788 FCS box, F_001595D0 aim diamond, F_00159080 lock reticles).
-        // 0x002BB8F0 holds up to 2 AC structs (stride 0x38E0, ending at 0x002C2AB0).
-        const u32 n_ac = u32(std::min(ac_count, 2));
+        // AC struct transforms & FCS lock-on state read by F_00163128
+        // (F_00164C80 FCS box, F_00164AC8 aim diamond, F_00163618/4098/3298 reticles).
+        const u32 n_ac = u32(std::min(ac_count, 4));
         auto capture_angle = [](u32 addr, bool wrap) {
             float v = 0.0f;
             if (ReadFloat(addr, v) && ValidAngle(v)) {
@@ -750,29 +786,32 @@ void TakeDownScene(u32 gp) {
         const u32 scene_objs = u32(mem.Read(gp + kGpSceneObjsPtr, 4));
         CaptureObjectArray(mem, scene_objs, scene_count);
 
+        const u16 prop_count = u16(mem.Read(map_hdr + 2u, 2));
+        const u32 prop_objs = u32(mem.Read(gp + kGpPropObjsPtr, 4));
+        CaptureObjectArray(mem, prop_objs, prop_count);
+
         const u16 enemy_count = u16(mem.Read(map_hdr + 4u, 2));
         const u32 enemy_objs = u32(mem.Read(gp + kGpEnemyObjsPtr, 4));
         CaptureObjectArray(mem, enemy_objs, enemy_count);
     }
 
     // 3. Active particles, projectiles, and booster/attached effect matrices
-    //    from the render pointer list (0x003C1780, processed by F_00111FF0).
+    //    from the render pointer list (0x0043D500, processed by F_00113260).
     g_part_prev.swap(g_part_curr);
     g_part_curr.clear();
     const s32 part_count = s32(mem.Read(gp + kGpParticleCount, 4));
     if (part_count > 0) {
-        const u32 n = u32(std::min(part_count, 1024));
+        const u32 n = u32(std::min(part_count, 512));
         for (u32 i = 0; i < n; ++i) {
             const u32 entry = u32(mem.Read(kParticleListAddr + i * 4u, 4));
             if (entry < kParticleMinAddr || entry + 0xB0u > kParticleMaxAddr) continue;
             const u8 flags = u8(mem.Read(entry + 0x0Cu, 1));
 
             // Matrix-driven effects:
-            //   - flags & 0x80: AC booster flames (F_0014B2F8/F_0014B580/F_001880E0)
-            //     and attached OB/weapon effects (F_001A5950/F_001A59F8/F_00188230)
+            //   - flags & 0x80: AC booster flames & attached OB/weapon effects
             //     whose 4x4 (possibly scaled) world matrix lives at *(entry+0x20).
-            //   - flags & 0x40: parent-matrix effects (F_00111B88, e.g. F_0013B490,
-            //     F_0014BC78) that multiply *(entry+0x20) by the entry's local TRS.
+            //   - flags & 0x40: parent-matrix effects that multiply *(entry+0x20)
+            //     by the entry's local TRS.
             if ((flags & 0xC0u) != 0u) {
                 const u32 mat_ptr = u32(mem.Read(entry + 0x20u, 4));
                 if (mat_ptr >= kRamMin && mat_ptr + 64u <= kRamMax) {
@@ -804,14 +843,17 @@ void TakeDownScene(u32 gp) {
 void PlaceSceneBetween(float t) {
     if (!BlendEnabled() || !g_cam_has_prev || !g_cam_has_curr || t >= 0.9999f || g_cam_cut) {
         // Even on the first frame, when blending is disabled, at t=1.0, or on
-        // a camera cut, keep 0x002B5D80 (terrain, enemies, ACs & dynamic
-        // objects) aligned with 0x002B5C00 (particles & reticles).
-        if (ReadMat4(kViewMatrixAddr, g_cam_was_view) && ReadMat4(kInvViewRotAddr, g_cam_was_inv) &&
-            ReadMat4(kViewProjMatrixAddr, g_cam_was_vp) && ReadMat4(kRenderViewProjAddr, g_cam_was_rvp)) {
+        // a camera cut, keep 0x002FC500 (RenderViewProj) and 0x002FC100
+        // (RenderView) aligned with 0x002FC380 (ViewProj) and 0x002FC180 (View).
+        if (ReadMat4(kViewMatrixAddr, g_cam_was_view) && ReadMat4(kRenderViewAddr, g_cam_was_rview) &&
+            ReadMat4(kInvViewRotAddr, g_cam_was_inv) && ReadMat4(kViewProjMatrixAddr, g_cam_was_vp) &&
+            ReadMat4(kRenderViewProjAddr, g_cam_was_rvp)) {
             g_cam_put_view = g_cam_was_view;
+            g_cam_put_rview = g_cam_was_view;
             g_cam_put_inv = g_cam_was_inv;
             g_cam_put_vp = g_cam_was_vp;
             g_cam_put_rvp = g_cam_was_vp;
+            WriteMat4(kRenderViewAddr, g_cam_was_view);
             WriteMat4(kRenderViewProjAddr, g_cam_was_vp);
             g_cam_placed = true;
         }
@@ -820,12 +862,12 @@ void PlaceSceneBetween(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
 
     // 1. Camera: interpolate world eye position & orthonormal View rotation,
-    //    then rebuild View, InvViewRot, and ViewProj = View * Proj (using
-    //    current 0x002B5880 so widescreen/FOV overrides are honored).
+    //    then rebuild View, RenderView, InvViewRot, and ViewProj = View * Proj
+    //    (using current 0x002FBF80 so widescreen/FOV overrides are honored).
     Mat4 proj{};
     if (ReadMat4(kProjMatrixAddr, proj) && ReadMat4(kViewMatrixAddr, g_cam_was_view) &&
-        ReadMat4(kInvViewRotAddr, g_cam_was_inv) && ReadMat4(kViewProjMatrixAddr, g_cam_was_vp) &&
-        ReadMat4(kRenderViewProjAddr, g_cam_was_rvp)) {
+        ReadMat4(kRenderViewAddr, g_cam_was_rview) && ReadMat4(kInvViewRotAddr, g_cam_was_inv) &&
+        ReadMat4(kViewProjMatrixAddr, g_cam_was_vp) && ReadMat4(kRenderViewProjAddr, g_cam_was_rvp)) {
         Mat4 v_blend = BlendRigidMat4(g_cam_prev, g_cam_curr, t);
         const float eye[3] = {
             g_cam_eye_prev.v[0] + t * (g_cam_eye_curr.v[0] - g_cam_eye_prev.v[0]),
@@ -849,10 +891,12 @@ void PlaceSceneBetween(float t) {
         const Mat4 vp_blend = MulMat4(v_blend, proj);
 
         g_cam_put_view = v_blend;
+        g_cam_put_rview = v_blend;
         g_cam_put_inv = inv_blend;
         g_cam_put_vp = vp_blend;
         g_cam_put_rvp = vp_blend;
         WriteMat4(kViewMatrixAddr, v_blend);
+        WriteMat4(kRenderViewAddr, v_blend);
         WriteMat4(kInvViewRotAddr, inv_blend);
         WriteMat4(kViewProjMatrixAddr, vp_blend);
         WriteMat4(kRenderViewProjAddr, vp_blend);
@@ -879,7 +923,7 @@ void PlaceSceneBetween(float t) {
     }
 
     // 2b. Scaled / rigid external effect matrices (AC booster flames & attached
-    //     effects referenced via *(entry + 0x20) in F_00111FF0).
+    //     effects referenced via *(entry + 0x20) in F_00113260).
     for (const auto& [addr, now] : g_scaled_mat_curr) {
         if (g_mat_curr.find(addr) != g_mat_curr.end()) continue;
         const auto it = g_scaled_mat_prev.find(addr);
@@ -915,7 +959,7 @@ void PlaceSceneBetween(float t) {
         g_placed_vecs.push_back(pv);
     }
 
-    // 3b. AC yaw/pitch and FCS aim/base angles (read by F_00158F50 -> F_00159788 / F_001595D0).
+    // 3b. AC yaw/pitch and FCS aim/base angles (read by F_00163128 -> F_00164C80 / F_00164AC8).
     auto place_float = [&](u32 addr, float prev_v, float now_v, bool wrap) {
         const float delta = wrap ? AngleDelta(prev_v, now_v) : (now_v - prev_v);
         if (std::fabs(delta) <= 1e-6f || std::fabs(delta) > kAngleCutRad) return;
@@ -1053,84 +1097,27 @@ void LeaveMission(const char* why) {
     }
     g_in_mission = false;
     g_skip_step = false;
+    g_has_deferred_vif1_cam = false;
     g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
     ResetSnapshots();
     ps2host::HighFpsLeave(why);
 }
 
-void PadEdgeOverride(lifted::Context& c) {
-    if (g_skip_step && u32(c.r[31]) == kRaMissionPadEdge) return;
-    F_00101F10(c);
-}
-
-void DynObjBuildOverride(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionDynObjBuild && ps2host::HighFpsActive()) {
-        g_has_deferred_dynobj = true;
-        return;
-    }
-    F_0012B5D0(c);
-}
-
-void WeatherOverlaySpriteOverride(lifted::Context& c) {
-    if (g_in_mission && ps2host::HighFpsActive() && g_stage_fx_has_curr) {
-        u32 speed_x = 0;
-        u32 speed_y = 0;
-        switch (u32(c.r[31])) {
-            case kRaStage30Layer1:
-                speed_x = 64u;
-                speed_y = 2u;
-                break;
-            case kRaStage30Layer2:
-                speed_x = 32u;
-                speed_y = 1u;
-                break;
-            case kRaStage31Layer1:
-                speed_x = 12u;
-                speed_y = 6u;
-                break;
-            case kRaStage31Layer2:
-                speed_x = 6u;
-                speed_y = 3u;
-                break;
-            default:
-                break;
-        }
-        const u32 xyz_ptr = u32(c.r[5]);
-        if (speed_x != 0u && xyz_ptr >= kRamMin && xyz_ptr + 0x20u <= kRamMax) {
-            constexpr s64 kPeriodXGs = 640 * 16;  // 0x280 << 4
-            constexpr s64 kPeriodYGs = 224 * 16;  // 0xE0 << 4
-            const bool smooth = BlendEnabled() && g_stage_fx_has_prev &&
-                                g_stage_fx_curr == g_stage_fx_prev + 1u && g_picture_t < 0.9999f;
-            const u64 base_step = smooth ? u64(g_stage_fx_prev) : u64(g_stage_fx_curr);
-            const double frac_t = smooth ? double(g_picture_t) : 0.0;
-
-            s64 u_gs = (s64((base_step * speed_x) % 640u) * 16 +
-                        s64(std::llround(frac_t * double(speed_x) * 16.0))) %
-                       kPeriodXGs;
-            if (u_gs < 0) u_gs += kPeriodXGs;
-            s64 v_gs = (s64((base_step * speed_y) % 224u) * 16 +
-                        s64(std::llround(frac_t * double(speed_y) * 16.0))) %
-                       kPeriodYGs;
-            if (v_gs < 0) v_gs += kPeriodYGs;
-
-            ps2host::Memory& mem = ps2host::GuestMemory();
-            mem.Write(xyz_ptr + 0x00u, u32((0x6C0 << 4) - u_gs), 4);
-            mem.Write(xyz_ptr + 0x04u, u32((0x6B0 << 4) + v_gs), 4);
-            mem.Write(xyz_ptr + 0x10u, u32((0xBC0 << 4) - u_gs), 4);
-            mem.Write(xyz_ptr + 0x14u, u32((0x870 << 4) + v_gs), 4);
-        }
-    }
-    F_0010C950(c);
-}
-
-void DrawNonStepWeatherOverlay(lifted::Context& c, u32 gp) {
+void DrawNonStepStageOverlay(lifted::Context& c, u32 gp) {
+    // Stages 72 (F_0016A0A0) and 74 (F_0016A428) draw fullscreen wavy
+    // heat-haze / underwater distortion overlays directly onto the framebuffer
+    // each step. Redraw them on non-step frames while preserving their 8-byte
+    // amplitude decay ramp at 0x0044BC80 so the effect doesn't flicker or ramp
+    // faster than 60 Hz.
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 stage_id = u32(mem.Read(gp + kGpStageId, 4));
     if (stage_id >= kStageHookCount) return;
     const u32 hook = u32(mem.Read(kStageHookTableAddr + stage_id * 4u, 4));
-    if (hook != kAddrStage30Weather && hook != kAddrStage31Weather) return;
+    if (hook != kAddrStage72Distort && hook != kAddrStage74Distort) return;
 
+    const u32 amp0 = u32(mem.Read(kStageDistortAmpAddr + 0u, 4));
+    const u32 amp1 = u32(mem.Read(kStageDistortAmpAddr + 4u, 4));
     const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7],
               s_ra = c.r[31];
     lifted::Call(c, hook, kRaMissionStageHook);
@@ -1141,13 +1128,132 @@ void DrawNonStepWeatherOverlay(lifted::Context& c, u32 gp) {
     c.r[6] = s_a2;
     c.r[7] = s_a3;
     c.r[31] = s_ra;
+    mem.Write(kStageDistortAmpAddr + 0u, amp0, 4);
+    mem.Write(kStageDistortAmpAddr + 4u, amp1, 4);
+}
+
+void Vif1KickOverride(lifted::Context& c) {
+    if (g_in_mission && u32(c.r[31]) == kRaMissionVif1Cam && ps2host::HighFpsActive()) {
+        g_has_deferred_vif1_cam = true;
+        return;
+    }
+    F_0010EEC0(c);
+}
+
+void PadEdgeOverride(lifted::Context& c) {
+    if (g_skip_step && u32(c.r[31]) == kRaMissionPadEdge) return;
+    F_00102BD0(c);
+}
+
+void DynObjBuildOverride(lifted::Context& c) {
+    if (g_in_mission && u32(c.r[31]) == kRaMissionDynObjBuild && ps2host::HighFpsActive()) {
+        g_has_deferred_dynobj = true;
+        return;
+    }
+    F_00133E30(c);
+}
+
+void WorldMarkersOverride(lifted::Context& c) {
+    if (g_in_mission && u32(c.r[31]) == kRaMissionWorldMarkers && ps2host::HighFpsActive()) {
+        PlaceSceneBetween(g_picture_t);
+        F_00123C10(c);
+        PutBackScene();
+        return;
+    }
+    F_00123C10(c);
+}
+
+void FadeRenderOverride(lifted::Context& c) {
+    if (g_skip_step && u32(c.r[31]) == kRaMissionFadeRender) {
+        // Draw the active fade quad on non-step pictures without advancing the
+        // 60 Hz fade counter, mission exit flag, or replay state flags.
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        u8 saved_fade[7];
+        for (u32 i = 0; i < 7; ++i) saved_fade[i] = u8(mem.Read(kGameStateBase + kMissionStateOffset + i, 1));
+        const u8 saved_r0 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 0u, 1));
+        const u8 saved_r1 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 1u, 1));
+        F_00130C60(c);
+        for (u32 i = 0; i < 7; ++i) mem.Write(kGameStateBase + kMissionStateOffset + i, saved_fade[i], 1);
+        mem.Write(kGameStateBase + kReplayStateOffset + 0u, saved_r0, 1);
+        mem.Write(kGameStateBase + kReplayStateOffset + 1u, saved_r1, 1);
+        return;
+    }
+    F_00130C60(c);
+}
+
+void FcsRenderOverride(lifted::Context& c) {
+    if (g_in_mission && u32(c.r[31]) == kRaMissionFcsRender && ps2host::HighFpsActive()) {
+        PlaceSceneBetween(g_picture_t);
+        F_00163128(c);
+        PutBackScene();
+        g_picture_ran_step = false;
+        return;
+    }
+    F_00163128(c);
+    if (u32(c.r[31]) == kRaMissionFcsRender) {
+        g_picture_ran_step = false;
+    }
 }
 
 void GsSyncVOverride(lifted::Context& c) {
     ps2host::HighFpsBlank();
     ps2host::InterruptWait wait;
-    F_00281BA0(c);
+    F_002BACF8(c);
 }
+
+#ifndef DEIMOS_ENABLE_AC2_HOOKS
+// Standalone mission-loop overrides used while cutscene_skip.cpp is still
+// unported (lock-on reticles 0x00163618/4098/3298 and Project3D 0x00125D60 are
+// owned by widescreen.cpp, which delegates to HighFpsOnLockReticleFunc and
+// HighFpsOnLockReticleProject).
+void VsyncSwapOverride(lifted::Context& c) {
+    WidescreenOnFrame();
+    const bool in_mission = (u32(c.r[31]) == kRaMissionVsync);
+    HighFpsOnVsyncSwap(c, in_mission, false);
+    F_0010AE08(c);
+    HighFpsAfterVsyncSwap(c, in_mission, false);
+}
+
+void TerrainBuildOverride(lifted::Context& c) {
+    if (u32(c.r[31]) == kRaMissionTerrainBuild && HighFpsOnTerrainBuild(c)) return;
+    F_00134170(c);
+}
+
+void PadUpdateOverride(lifted::Context& c) {
+    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionPadUpdate) return;
+    F_002AC610(c);
+}
+
+void PauseCheckOverride(lifted::Context& c) {
+    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionPauseCheck) return;
+    F_001089F8(c);
+}
+
+void SoundTickOverride(lifted::Context& c) {
+    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionSoundTick) return;
+    F_0019EAA0(c);
+}
+
+void BgmPollOverride(lifted::Context& c) {
+    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionBgmPoll) return;
+    F_0019F2A0(c);
+}
+
+void SceneRenderOverride(lifted::Context& c) {
+    if (u32(c.r[31]) == kRaMissionSceneRender && HighFpsOnSceneRender(c)) return;
+    F_00130BD8(c);
+}
+
+void HudRenderOverride(lifted::Context& c) {
+    if (u32(c.r[31]) == kRaMissionHudRender && HighFpsOnHudRender(c)) return;
+    F_00116628(c);
+}
+
+void MsgRenderOverride(lifted::Context& c) {
+    if (u32(c.r[31]) == kRaMissionMsgRender && HighFpsOnMsgRender(c)) return;
+    F_001A16D0(c);
+}
+#endif
 
 }  // namespace
 
@@ -1159,6 +1265,7 @@ void HighFpsOnCutsceneSkipStart() {
 
 void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_skipping) {
     PutBackScene();
+    g_picture_ran_step = false;
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 gp = u32(c.r[28]);
     g_gp = gp;
@@ -1170,10 +1277,10 @@ void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_
         return;
     }
 
-    // iLink network multiplayer (game_mode == 1) uses its own packet-lockstep
-    // branch inside F_00108338; keep it at 60 Hz.
+    // iLink / co-op network multiplayer (game_mode == 1 or 5) uses its own
+    // packet-lockstep branch inside F_001083B0; keep it at 60 Hz.
     const s8 game_mode = s8(mem.Read(kGameStateBase + kGameModeOffset, 1));
-    if (game_mode == 1) {
+    if (game_mode == 1 || game_mode == 5) {
         if (g_in_mission || ps2host::HighFpsActive()) {
             LeaveMission("iLink mode");
         }
@@ -1181,6 +1288,7 @@ void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_
     }
 
     RestoreMissionCounters(mem, gp);
+    g_has_deferred_vif1_cam = false;
     g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
     g_in_mission = true;
@@ -1201,9 +1309,9 @@ void HighFpsAfterVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutsce
         g_skip_step = true;
         g_saved_freeze = u32(mem.Read(gp + kGpFreezeCounter, 4));
         g_saved_freeze_valid = true;
-        // Holding gp+0xFFFFB214 = 1 makes F_00108338 set s6 = 0 and cleanly
-        // bypass all simulation steps (AC physics, AI, projectiles, particles,
-        // collision, event VM, replay/step counters) while keeping rendering.
+        // Holding gp+0xFFFFA79C = 1 makes F_001083B0 set game_state+0x13C = 0
+        // and cleanly bypass all simulation steps (AC physics, AI, projectiles,
+        // particles, collision, event VM, stage hooks) while keeping rendering.
         mem.Write(gp + kGpFreezeCounter, 1u, 4);
         g_saved_frame_counter = u32(mem.Read(kGameStateBase + kFrameCounterOffset, 4));
         g_saved_frame_counter_valid = true;
@@ -1216,10 +1324,12 @@ bool HighFpsShouldSkipStep() { return g_skip_step; }
 
 bool HighFpsOnTerrainBuild(lifted::Context& c) {
     if (!g_in_mission || !ps2host::HighFpsActive()) return false;
-    // Defer F_0012CA78 until HighFpsOnSceneRender (after PlaceSceneBetween) so
-    // its bone+0x40 -> bone+0x00 copies for terrain, enemies, ACs, and AC parts
-    // use interpolated poses rather than stale/un-interpolated step matrices.
+    // Defer F_00134170 until HighFpsOnSceneRender (after PlaceSceneBetween) so
+    // its bone+0x40 -> bone+0x00 copies for terrain, scene/prop objects,
+    // enemies, ACs, and AC parts use interpolated poses at the exact same t.
     g_has_deferred_terrain_build = true;
+    g_deferred_terrain_a0 = c.r[4];
+    g_deferred_terrain_a1 = c.r[5];
     const u32 gp = u32(c.r[28]);
     ps2host::GuestMemory().Write(gp + kGpVif1TerrainPtr, 0u, 4);
     return true;
@@ -1252,19 +1362,39 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
         PlaceSceneBetween(g_picture_t);
     }
 
-    // Build and kick the deferred primary VIF1 chain (terrain, enemies, ACs,
-    // and AC parts) and dynamic object list now that collision has finished
-    // and interpolated transforms are in RAM.
+    // Run deferred object depth-sort (F_00133E30), VU1 camera matrix upload
+    // (gp[-0x57F8]), and primary 3D VIF1 build + kick (F_00134170 + gp[-0x57F0])
+    // now that collision has finished and interpolated transforms are in RAM.
     // Pass `c` directly (never a copy) because LoopHead verifies &c == current->context.
-    if (g_has_deferred_terrain_build) {
+    if (g_has_deferred_dynobj || g_has_deferred_vif1_cam || g_has_deferred_terrain_build) {
+        const bool run_dynobj = g_has_deferred_dynobj;
+        const bool run_vif1_cam = g_has_deferred_vif1_cam;
+        const bool run_terrain = g_has_deferred_terrain_build;
+        g_has_deferred_dynobj = false;
+        g_has_deferred_vif1_cam = false;
         g_has_deferred_terrain_build = false;
+
         const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7],
                   s_ra = c.r[31];
-        F_0012CA78(c);
-        const u32 terrain_ptr = u32(ps2host::GuestMemory().Read(gp + kGpVif1TerrainPtr, 4));
-        if (terrain_ptr != 0u) {
-            c.r[4] = u64(terrain_ptr);
-            F_0010E1B0(c);
+        if (run_dynobj) {
+            F_00133E30(c);
+        }
+        if (run_vif1_cam || run_terrain) {
+            const u32 cam_ptr = u32(ps2host::GuestMemory().Read(gp + kGpVif1CamPtr, 4));
+            if (cam_ptr != 0u) {
+                c.r[4] = u64(cam_ptr);
+                F_0010EEC0(c);
+            }
+        }
+        if (run_terrain) {
+            c.r[4] = g_deferred_terrain_a0;
+            c.r[5] = g_deferred_terrain_a1;
+            F_00134170(c);
+            const u32 terrain_ptr = u32(ps2host::GuestMemory().Read(gp + kGpVif1TerrainPtr, 4));
+            if (terrain_ptr != 0u) {
+                c.r[4] = u64(terrain_ptr);
+                F_0010EEC0(c);
+            }
         }
         c.r[2] = s_v0;
         c.r[3] = s_v1;
@@ -1274,52 +1404,37 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
         c.r[7] = s_a3;
         c.r[31] = s_ra;
     }
-    if (g_has_deferred_dynobj) {
-        g_has_deferred_dynobj = false;
-        const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_ra = c.r[31];
-        F_0012B5D0(c);
-        c.r[2] = s_v0;
-        c.r[3] = s_v1;
-        c.r[4] = s_a0;
-        c.r[5] = s_a1;
-        c.r[31] = s_ra;
-    }
 
     // Run SceneRender. On non-step pictures where the game itself was not in
-    // freeze-frame (g_saved_freeze == 0), pass a0 = 1 so F_0012E668 (enemies)
-    // and F_0012C628 (ACs & shadows) still render, while preserving the fade
-    // state machine (0x002B67D0 + 0x11D..0x120) so fades stay at 60 Hz.
+    // freeze-frame (g_saved_freeze == 0), pass a0 = 1 so F_00135580 (enemy
+    // shadows) and F_00131C40 (AC shadows/renders) still run.
     if (g_skip_step) {
-        ps2host::Memory& mem = ps2host::GuestMemory();
-        u8 saved_fade[4];
-        for (u32 i = 0; i < 4; ++i) saved_fade[i] = u8(mem.Read(kGameStateBase + kMissionStateOffset + i, 1));
         const u64 saved_a0 = c.r[4];
         if (g_saved_freeze == 0u) c.r[4] = 1ull;
-        F_0012B600(c);
+        F_00130BD8(c);
         c.r[4] = saved_a0;
-        for (u32 i = 0; i < 4; ++i) mem.Write(kGameStateBase + kMissionStateOffset + i, saved_fade[i], 1);
     } else {
-        F_0012B600(c);
+        F_00130BD8(c);
     }
 
-    // All VIF1 DMAs have completed inside F_0012B600; restore canonical RAM
-    // immediately before F_0015B198 and the mission event VM (F_001A82A0).
+    // All primary 3D VIF1 DMAs have completed inside F_00130BD8; restore
+    // canonical RAM immediately before F_001BA990, the mission event VM
+    // (F_001BAD98), and stage hooks (F_00168360).
     PutBackScene();
 
-    // On non-step pictures, F_00108338 skips F_0015B198 ($s6 == 0). Most stage
-    // hooks scroll persistent VRAM textures and must stay at 60 Hz, but stages
-    // 30 (F_0015B4F8) and 31 (F_0015B830, snow) draw fullscreen weather overlays
-    // straight to the framebuffer each frame and would flicker if omitted.
+    // Redraw fullscreen distortion overlays (stages 72/74) on non-step frames
+    // so they don't flicker when F_00168360 is skipped.
     if (g_skip_step && g_saved_freeze == 0u) {
-        DrawNonStepWeatherOverlay(c, gp);
+        DrawNonStepStageOverlay(c, gp);
     }
 
-    g_picture_ran_step = false;
+    // Keep g_picture_ran_step set until F_00163128 finishes (called later in
+    // F_001083B0 at 0x0010889C) so lock-on reticles advance once per step.
     return true;
 }
 
-bool HighFpsOnLockReticleMain(lifted::Context& c) {
-    if (!g_in_mission || !ps2host::HighFpsActive()) return false;
+bool HighFpsOnLockReticleFunc(lifted::Context& c, void (*orig_fn)(lifted::Context&)) {
+    if (!g_in_mission || !ps2host::HighFpsActive() || !orig_fn) return false;
 
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 gp = u32(c.r[28]);
@@ -1378,8 +1493,8 @@ bool HighFpsOnLockReticleMain(lifted::Context& c) {
                 const s32 raw_y = sy & ~0xF;
                 const s32 prev_x = s32(mem.Read(slot + 0x70u, 4));
                 const s32 prev_y = s32(mem.Read(slot + 0x74u, 4));
-                const s32 next_x = StepAc2ReticleSmooth(prev_x, raw_x);
-                const s32 next_y = StepAc2ReticleSmooth(prev_y, raw_y);
+                const s32 next_x = StepReticleSmooth(prev_x, raw_x);
+                const s32 next_y = StepReticleSmooth(prev_y, raw_y);
                 mem.Write(slot + 0x70u, u32(next_x), 4);
                 mem.Write(slot + 0x74u, u32(next_y), 4);
                 g_lock_reticle_smooth[slot] = LockReticleSmooth{target, prev_x, prev_y, next_x, next_y, true};
@@ -1387,20 +1502,22 @@ bool HighFpsOnLockReticleMain(lifted::Context& c) {
         }
     }
 
-    // Hold gp+kGpFreezeCounter = 1 across F_00159080 so it skips its internal
-    // step-only smoothing mutation and draws at the exact (x, y) returned by
-    // F_00123CC8 + HighFpsOnLockReticleProject (keeping widescreen's pivot
-    // aligned with the drawn reticle on every frame).
+    // Hold gp+kGpFreezeCounter = 1 across the reticle function so it skips its
+    // internal step-only smoothing mutation and draws at the exact (x, y)
+    // returned by F_00125D60 + HighFpsOnLockReticleProject.
     mem.Write(gp + kGpFreezeCounter, 1u, 4);
     g_in_lock_reticle_main = true;
-    F_00159080(c);
+    orig_fn(c);
     g_in_lock_reticle_main = false;
     mem.Write(gp + kGpFreezeCounter, freeze_before, 4);
     return true;
 }
 
+bool HighFpsOnLockReticleMain(lifted::Context& c) { return HighFpsOnLockReticleFunc(c, F_00163618); }
+
 void HighFpsOnLockReticleProject(u32 ra, u32 pos_ptr, u32 out_ptr) {
-    if (!g_in_lock_reticle_main || ra != kRaLockReticleProject) return;
+    if (!g_in_lock_reticle_main) return;
+    if (ra != kRaLockReticleProject0 && ra != kRaLockReticleProject1 && ra != kRaLockReticleProject2) return;
     if (pos_ptr < kRamMin + 0x30u || out_ptr == 0u) return;
 
     ps2host::Memory& mem = ps2host::GuestMemory();
@@ -1431,7 +1548,7 @@ bool HighFpsOnHudRender(lifted::Context& c) {
     if (!g_skip_step) return false;
 
     // Render the HUD normally on non-step pictures, then restore HUD slot
-    // timers/state (0x003C2AA0) and the AC HUD flag bits (+0x10) so HUD
+    // timers/state (0x0043E820) and the AC HUD flag bits (+0x10) so HUD
     // animations and alerts stay at exact 60 Hz.
     u8* slots = generated::RamPointer(kHudSlotsAddr, kHudSlotsBytes);
     std::array<u8, kHudSlotsBytes> saved_slots{};
@@ -1439,11 +1556,11 @@ bool HighFpsOnHudRender(lifted::Context& c) {
 
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 gp = u32(c.r[28]);
-    const u32 player = std::min(u32(mem.Read(gp + kGpActivePlayer, 4)), 1u);
+    const u32 player = std::min(u32(mem.Read(gp + kGpActivePlayer, 4)), 3u);
     const u32 ac_flag_addr = kAcArrayBase + player * kAcStructStride + 0x10u;
     const u16 saved_ac_flag = u16(mem.Read(ac_flag_addr, 2));
 
-    F_00115078(c);
+    F_00116628(c);
 
     if (slots) std::memcpy(slots, saved_slots.data(), kHudSlotsBytes);
     mem.Write(ac_flag_addr, saved_ac_flag, 2);
@@ -1462,22 +1579,20 @@ bool HighFpsOnMsgRender(lifted::Context& c) {
     const s16 state = s16(mem.Read(kMessageBoxBase + 0xF8u, 2));
     const s32 counter = s32(mem.Read(kMessageBoxBase + 0xFCu, 4));
 
-    // Dispatch via lifted::Call so widescreen.cpp's MsgBoxDrawOverride and
-    // MsgTextDrawOverride (aspect scaling + /255 ST UV fix) run identically on
-    // non-step and step pictures instead of flickering between stretched and
-    // aspect-corrected layouts.
+    // Dispatch via lifted::Call so any widescreen overrides on MsgBoxDraw /
+    // MsgTextDraw run identically on non-step and step pictures.
     const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7], s_ra = c.r[31];
     if (state == 1 || state == 3) {
         c.r[4] = u64(s64(counter));
-        lifted::Call(c, kAddrMsgBoxDraw, state == 1 ? 0x00199B74u : 0x00199CB0u);
+        lifted::Call(c, kAddrMsgBoxDraw, state == 1 ? kRaMsgBoxState1 : kRaMsgBoxState3);
     } else if (state == 2) {
         c.r[4] = 0x3E7ull;
-        lifted::Call(c, kAddrMsgBoxDraw, 0x00199C54u);
+        lifted::Call(c, kAddrMsgBoxDraw, kRaMsgBoxState2);
         c.r[4] = 0xAAull;
         c.r[5] = 0xA7ull;
         c.r[6] = u64(kMessageBoxBase);
         c.r[7] = u64(s64(counter));
-        lifted::Call(c, kAddrMsgTextDraw, 0x00199C68u);
+        lifted::Call(c, kAddrMsgTextDraw, kRaMsgTextState2);
     }
     c.r[2] = s_v0;
     c.r[3] = s_v1;
@@ -1500,18 +1615,39 @@ void RegisterHighFpsOverrides() {
     game.gone = 30;
     ps2host::HighFpsConfigure(game);
 
-    // sceGsSyncV polls INTC_STAT bit 2 in F_00283590 (0x002835A0) and F_002835C8
-    // (0x002835F0); register both as idle loops so the EE sleeps cleanly in
-    // capped modes and delivers blanks immediately in unlocked mode.
-    ps2host::AddIdleLoop(0x002835A0u);
-    ps2host::AddIdleLoop(0x002835F0u);
+    // sceGsSyncV (F_002BACF8) polls INTC_STAT bit 2 in F_002BC6E0 (0x002BC6F0)
+    // and F_002BC720 (0x002BC748); register both as idle loops so the EE sleeps
+    // cleanly in capped modes and delivers blanks immediately in unlocked mode.
+    ps2host::AddIdleLoop(0x002BC6F0u);
+    ps2host::AddIdleLoop(0x002BC748u);
 
-    ps2host::Override(kAddrPadEdge, PadEdgeOverride, "AC2 high fps: skip pad edge update on non-step pictures");
-    ps2host::Override(kAddrWeatherSprite, WeatherOverlaySpriteOverride,
-                      "AC2 high fps: interpolate fullscreen stage weather overlays");
+    ps2host::Override(kAddrPadEdge, PadEdgeOverride, "AC2:AA high fps: skip pad edge update on non-step pictures");
+    ps2host::Override(kAddrVif1Kick, Vif1KickOverride,
+                      "AC2:AA high fps: defer VU1 camera matrix upload until interpolated");
     ps2host::Override(kAddrDynObjBuild, DynObjBuildOverride,
-                      "AC2 high fps: defer dynamic object list build until interpolated");
-    ps2host::Override(kAddrGsSyncV, GsSyncVOverride, "AC2 high fps: blank watchdog and idle wait");
+                      "AC2:AA high fps: defer dynamic object sort until interpolated");
+    ps2host::Override(kAddrWorldMarkers, WorldMarkersOverride,
+                      "AC2:AA high fps: interpolate world-space markers/flares");
+    ps2host::Override(kAddrFadeRender, FadeRenderOverride,
+                      "AC2:AA high fps: preserve fade state machine on non-step pictures");
+    ps2host::Override(kAddrFcsRender, FcsRenderOverride,
+                      "AC2:AA high fps: interpolate FCS box, aim diamond, and lock-on reticles");
+    ps2host::Override(kAddrGsSyncV, GsSyncVOverride, "AC2:AA high fps: blank watchdog and idle wait");
+
+#ifndef DEIMOS_ENABLE_AC2_HOOKS
+    ps2host::Override(kAddrVsyncSwap, VsyncSwapOverride, "AC2:AA high fps: mission-loop VBlank pacing");
+    ps2host::Override(kAddrTerrainBuild, TerrainBuildOverride,
+                      "AC2:AA high fps: defer primary 3D VIF1 build until interpolated");
+    ps2host::Override(kAddrPadUpdate, PadUpdateOverride, "AC2:AA high fps: skip pad polling on non-step pictures");
+    ps2host::Override(kAddrPauseCheck, PauseCheckOverride, "AC2:AA high fps: skip pause check on non-step pictures");
+    ps2host::Override(kAddrSoundTick, SoundTickOverride, "AC2:AA high fps: keep SoundTick at 60 Hz");
+    ps2host::Override(kAddrBgmPoll, BgmPollOverride, "AC2:AA high fps: keep BgmPoll at 60 Hz");
+    ps2host::Override(kAddrSceneRender, SceneRenderOverride,
+                      "AC2:AA high fps: snapshot/interpolate scene around SceneRender");
+    ps2host::Override(kAddrHudRender, HudRenderOverride, "AC2:AA high fps: preserve HUD timers on non-step pictures");
+    ps2host::Override(kAddrMsgRender, MsgRenderOverride,
+                      "AC2:AA high fps: preserve message box timer on non-step pictures");
+#endif
 }
 
 }  // namespace ac2

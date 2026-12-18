@@ -1,24 +1,32 @@
 /*
- * Unit tests for games/ac2/port/high_fps.cpp and cutscene_skip.cpp integration:
- *   - Non-step subtitle rendering (HighFpsOnMsgRender) dispatches 0x00199098
- *     and 0x00198D80 via lifted::Call so widescreen.cpp's MsgBoxDrawOverride
- *     and MsgTextDrawOverride run identically on step and non-step frames.
- *   - Primary VIF1 build (F_0012CA78) is deferred until HighFpsOnSceneRender
- *     after PlaceSceneBetween(t), so ACs, AC part tables, and enemies copy
- *     interpolated bone+0x40 -> bone+0x00 at the exact picture time t on both
- *     step and non-step frames before F_0010E1B0 kicks, and canonical RAM is
- *     restored afterward.
+ * Unit tests for games/ac2aa/port/high_fps.cpp (SLUS_202.49):
+ *   - Non-step subtitle rendering (HighFpsOnMsgRender) dispatches 0x001A0BF0
+ *     and 0x001A08C0 via lifted::Call so widescreen overrides run identically
+ *     on step and non-step frames while preserving counter/state.
+ *   - Object sort (F_00133E30), VU1 camera upload (F_0010EEC0 on gp[-0x57F8]),
+ *     and primary VIF1 build (F_00134170(a0, a1)) are deferred until
+ *     HighFpsOnSceneRender after PlaceSceneBetween(t), so ACs, 24 AC part
+ *     tables, scene/prop/enemy objects, and RenderView/RenderViewProj use
+ *     interpolated poses at picture time t before VIF1 kicks, and canonical
+ *     RAM is restored right after SceneRender (F_00130BD8).
+ *   - Booster flame scaled matrices (*(entry+0x20) for flags & 0x80) and
+ *     particle TRS (+0x80/+0x90/+0xA0) interpolate smoothly and restore.
+ *   - Post-SceneRender world markers (F_00123C10), fade state machine
+ *     (F_00130C60), and FCS/lock-on reticles (F_00163128 across all three
+ *     reticle modes F_00163618, F_00164098, F_00163298) interpolate cleanly,
+ *     keep 60 Hz smoothing/fade timers exact, and restore canonical RAM.
+ *   - Fullscreen distortion stages 72/74 redraw on non-step frames with their
+ *     decay ramp preserved, VRAM-scrolling stages stay 60 Hz, and iLink/co-op
+ *     (game_mode 1 or 5) and non-mission callers fall back to 60 Hz.
  *
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
  *       -Iengine/host/include -Iengine/runtime/include \
- *       games/ac2/port/high_fps.cpp games/ac2/port/cutscene_skip.cpp \
- *       games/ac2/port/test_high_fps.cpp -o /tmp/test_high_fps && /tmp/test_high_fps
+ *       games/ac2aa/port/high_fps.cpp \
+ *       games/ac2aa/port/test_high_fps.cpp -o /tmp/test_high_fps && /tmp/test_high_fps
  */
 
-#include "cutscene_skip.h"
 #include "high_fps.h"
-#include "widescreen.h"
 
 #include <atomic>
 #include <cmath>
@@ -35,59 +43,87 @@
 #include "ps2rt/generated.h"
 #include "ps2rt/lifted.h"
 
+void F_00125D60(lifted::Context& c);
+
 namespace {
 
-constexpr u32 kGpBase = 0x00300000u;
-constexpr u32 kGpStageFxCounter = 0xFFFFB1D0u;
-constexpr u32 kGpStageId = 0xFFFFB1E4u;
-constexpr u32 kGpFreezeCounter = 0xFFFFB214u;
-constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
-constexpr u32 kGpAcCount = 0xFFFFB2B4u;
-constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
-constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
-constexpr u32 kGpParticleCount = 0xFFFFB354u;
+constexpr u32 kGpBase = 0x004B0000u;
+constexpr u32 kGpStageId = 0xFFFFA764u;
+constexpr u32 kGpFreezeCounter = 0xFFFFA79Cu;
+constexpr u32 kGpVif1CamPtr = 0xFFFFA808u;
+constexpr u32 kGpVif1TerrainPtr = 0xFFFFA810u;
+constexpr u32 kGpAcCount = 0xFFFFA83Cu;
+constexpr u32 kGpActivePlayer = 0xFFFFA844u;
+constexpr u32 kGpSceneObjsPtr = 0xFFFFA854u;
+constexpr u32 kGpPropObjsPtr = 0xFFFFA858u;
+constexpr u32 kGpEnemyObjsPtr = 0xFFFFA85Cu;
+constexpr u32 kGpMapHeaderPtr = 0xFFFFA928u;
+constexpr u32 kGpParticleCount = 0xFFFFA9ACu;
 
-constexpr u32 kStageHookTableAddr = 0x003CA170u;
-constexpr u32 kAddrWeatherSprite = 0x0010C950u;
-constexpr u32 kAddrStage30Weather = 0x0015B4F8u;
-constexpr u32 kAddrStage31Weather = 0x0015B830u;
-constexpr u32 kAddrStageVramScroll = 0x0015B278u;
-constexpr u32 kRaStage30Layer1 = 0x0015B6B4u;
-constexpr u32 kRaStage30Layer2 = 0x0015B80Cu;
-constexpr u32 kRaStage31Layer1 = 0x0015B9FCu;
-constexpr u32 kRaStage31Layer2 = 0x0015BB5Cu;
-constexpr u32 kRaPauseBackdrop = 0x00103794u;
-constexpr u32 kWeatherXyzScratchAddr = 0x00603000u;
+constexpr u32 kStageHookTableAddr = 0x0044B8C0u;
+constexpr u32 kStageDistortAmpAddr = 0x0044BC80u;
+constexpr u32 kAddrStage72Distort = 0x0016A0A0u;
+constexpr u32 kAddrStage74Distort = 0x0016A428u;
+constexpr u32 kAddrStageVramScroll = 0x00168600u;
 
-constexpr u32 kProjMatrixAddr = 0x002B5880u;
-constexpr u32 kViewMatrixAddr = 0x002B5A00u;
-constexpr u32 kInvViewRotAddr = 0x002B5A80u;
-constexpr u32 kViewProjMatrixAddr = 0x002B5C00u;
-constexpr u32 kRenderViewProjAddr = 0x002B5D80u;
+constexpr u32 kProjMatrixAddr = 0x002FBF80u;
+constexpr u32 kRenderViewAddr = 0x002FC100u;
+constexpr u32 kViewMatrixAddr = 0x002FC180u;
+constexpr u32 kInvViewRotAddr = 0x002FC200u;
+constexpr u32 kViewProjMatrixAddr = 0x002FC380u;
+constexpr u32 kRenderViewProjAddr = 0x002FC500u;
 
-constexpr u32 kGameStateBase = 0x002B67D0u;
+constexpr u32 kGameStateBase = 0x002FD2F0u;
+constexpr u32 kMissionStateAddr = kGameStateBase + 0x11Du;
+constexpr u32 kGameModeAddr = kGameStateBase + 0x132u;
+constexpr u32 kReplayStateAddr = kGameStateBase + 0x133u;
 constexpr u32 kMsgHideFlagAddr = kGameStateBase + 0x135u;
-constexpr u32 kMessageShowFlagAddr = 0x003B8E83u;
-constexpr u32 kMessageBoxBase = 0x003E8C80u;
+constexpr u32 kMessageShowFlagAddr = 0x0031A993u;
+constexpr u32 kMessageBoxBase = 0x00459E00u;
 
-constexpr u32 kAcArrayBase = 0x002BB8F0u;
-constexpr u32 kAcObjAddr = 0x002C2B00u;
-constexpr u32 kAcPart0Addr = 0x002CE400u;
-constexpr u32 kParticleListAddr = 0x003C1780u;
-constexpr u32 kParticle0Addr = 0x002D4D00u;
-constexpr u32 kParticle1Addr = 0x002D4E00u;
-constexpr u32 kParticle2Addr = 0x002D4F00u;
+constexpr u32 kAcArrayBase = 0x00306F40u;
+constexpr u32 kAcStructStride = 0x3CA0u;
+constexpr u32 kAcObjAddr = 0x0031B380u;
+constexpr u32 kAcPart0Addr = 0x00332580u;
+constexpr u32 kAcPart23Addr = 0x00332580u + 23u * 0x180u;
+constexpr u32 kParticleListAddr = 0x0043D500u;
+constexpr u32 kParticle0Addr = 0x00342900u;
+constexpr u32 kParticle1Addr = 0x00342A80u;
+constexpr u32 kParticle2Addr = 0x00342C00u;
 constexpr u32 kBoosterMat0Addr = kAcArrayBase + 0x2470u;
 constexpr u32 kBoosterMat1Addr = kAcArrayBase + 0x24E0u;
 constexpr u32 kAcBoneBase = 0x00500000u;
 constexpr u32 kAcPartBoneBase = 0x00502000u;
+constexpr u32 kAcPart23BoneBase = 0x00504000u;
+constexpr u32 kPropObjBase = 0x00510000u;
+constexpr u32 kMapHeaderAddr = 0x00520000u;
+constexpr u32 kVif1CamSentinel = 0x00600800u;
 constexpr u32 kTerrainChainSentinel = 0x00601000u;
 
-constexpr u32 kRaMissionVsync = 0x00108458u;
-constexpr u32 kRaMissionTerrainBuild = 0x00108494u;
-constexpr u32 kRaMissionSceneRender = 0x00108B04u;
-constexpr u32 kRaMissionMsgRender = 0x00108BA8u;
-constexpr u32 kRaLockReticleProject = 0x00159118u;
+constexpr u32 kRaMissionVsync = 0x00108480u;
+constexpr u32 kRaMissionVif1Cam = 0x001084DCu;
+constexpr u32 kRaMissionTerrainBuild = 0x001084E8u;
+constexpr u32 kRaMissionDynObjBuild = 0x00108504u;
+constexpr u32 kRaMissionSceneRender = 0x00108820u;
+constexpr u32 kRaMissionWorldMarkers = 0x00108864u;
+constexpr u32 kRaMissionFadeRender = 0x0010886Cu;
+constexpr u32 kRaMissionFcsRender = 0x0010889Cu;
+constexpr u32 kRaMissionMsgRender = 0x00108920u;
+constexpr u32 kRaLockReticleProject0 = 0x00163688u;
+constexpr u32 kRaLockReticleProject1 = 0x00164110u;
+constexpr u32 kRaLockReticleProject2 = 0x00163340u;
+
+constexpr u32 kAddrVsyncSwap = 0x0010AE08u;
+constexpr u32 kAddrVif1Kick = 0x0010EEC0u;
+constexpr u32 kAddrWorldMarkers = 0x00123C10u;
+constexpr u32 kAddrSceneRender = 0x00130BD8u;
+constexpr u32 kAddrFadeRender = 0x00130C60u;
+constexpr u32 kAddrDynObjBuild = 0x00133E30u;
+constexpr u32 kAddrTerrainBuild = 0x00134170u;
+constexpr u32 kAddrFcsRender = 0x00163128u;
+constexpr u32 kAddrMsgTextDraw = 0x001A08C0u;
+constexpr u32 kAddrMsgBoxDraw = 0x001A0BF0u;
+constexpr u32 kAddrMsgRender = 0x001A16D0u;
 
 ps2host::Memory g_mem;
 std::map<u32, ps2host::GuestFunction> g_overrides;
@@ -96,6 +132,7 @@ std::atomic<bool> g_stop_requested{false};
 bool g_high_fps_active = false;
 int g_next_steps = 1;
 float g_picture_time = 1.0f;
+int g_leave_calls = 0;
 
 struct DispatchRecord {
     u32 target = 0;
@@ -107,11 +144,18 @@ struct DispatchRecord {
 };
 std::vector<DispatchRecord> g_dispatches;
 
+int g_dynobj_build_calls = 0;
 int g_terrain_build_calls = 0;
-int g_vif1_kick_calls = 0;
-u32 g_last_kicked_ptr = 0;
+u64 g_terrain_a0_seen = 0;
+u64 g_terrain_a1_seen = 0;
+int g_vif1_cam_kick_calls = 0;
+int g_vif1_terrain_kick_calls = 0;
+float g_rview_tx_at_vif1_cam = -1.0f;
+float g_rvp_tx_at_vif1_cam = -1.0f;
 float g_ac_bone_x_at_terrain_build = -1.0f;
 float g_part_bone_x_at_terrain_build = -1.0f;
+float g_part23_bone_x_at_terrain_build = -1.0f;
+float g_prop_x_at_terrain_build = -1.0f;
 float g_ac_pos_x_at_terrain_build = -1.0f;
 float g_rvp_tx_at_terrain_build = -1.0f;
 float g_ac_bone00_x_at_vif1_kick = -1.0f;
@@ -121,7 +165,7 @@ int g_msg_render_orig_calls = 0;
 int g_msg_box_override_calls = 0;
 int g_msg_text_override_calls = 0;
 
-// Captured state during F_0012B600 (SceneRender) for booster & lock-on tests.
+// Captured state during F_00130BD8 (SceneRender) for booster tests.
 bool g_enable_booster_probe = false;
 float g_booster0_tx_at_render = -1.0f;
 float g_booster0_sx_at_render = -1.0f;
@@ -131,62 +175,52 @@ float g_booster1_sz_at_render = -1.0f;
 float g_part2_rot_x_at_render = 0.0f;
 float g_part2_scale_x_at_render = 0.0f;
 
-bool g_enable_lockon_probe = false;
-float g_ac_struct_pos_x_at_render = -1.0f;
-float g_ac_pitch_at_render = 0.0f;
-float g_ac_yaw_at_render = 0.0f;
-float g_fcs_aim_yaw_at_render = 0.0f;
-float g_slot0_pos_x_at_render = -1.0f;
+// Captured state during F_00163128 (post-SceneRender FCS/lock-on) & F_00123C10 (world markers).
+int g_lock_reticle_mode = 0;
+float g_ac_struct_pos_x_at_fcs = -1.0f;
+float g_ac_pitch_at_fcs = 0.0f;
+float g_ac_yaw_at_fcs = 0.0f;
+float g_fcs_aim_yaw_at_fcs = 0.0f;
+float g_slot0_pos_x_at_fcs = -1.0f;
 u32 g_freeze_at_lock_reticle_draw = 99u;
 s32 g_lock_reticle_drawn_x = -1;
 s32 g_lock_reticle_drawn_y = -1;
 int g_lock_reticle_draw_calls = 0;
+float g_marker_rvp_tx_seen = -1.0f;
+float g_marker_ac_pos_x_seen = -1.0f;
+int g_fade_render_calls = 0;
 
-struct WeatherQuadRecord {
-    u32 ra = 0;
-    u32 x0 = 0;
-    u32 y0 = 0;
-    u32 x1 = 0;
-    u32 y1 = 0;
-};
-std::vector<WeatherQuadRecord> g_weather_quads;
+int g_stage72_calls = 0;
+int g_stage74_calls = 0;
 int g_vram_scroll_calls = 0;
 
-void MockStageWeatherHook(lifted::Context& c, u32 ra1, u32 sx1, u32 sy1, u32 ra2, u32 sx2, u32 sy2) {
-    const u32 counter = u32(g_mem.Read(u32(c.r[28]) + kGpStageFxCounter, 4));
-    auto emit_layer = [&](u32 ra, u32 sx, u32 sy) {
-        const u32 u_off = (counter * sx) % 640u;
-        const u32 v_off = (counter * sy) % 224u;
-        g_mem.Write(kWeatherXyzScratchAddr + 0x00u, (0x6C0u - u_off) << 4, 4);
-        g_mem.Write(kWeatherXyzScratchAddr + 0x04u, (0x6B0u + v_off) << 4, 4);
-        g_mem.Write(kWeatherXyzScratchAddr + 0x10u, (0xBC0u - u_off) << 4, 4);
-        g_mem.Write(kWeatherXyzScratchAddr + 0x14u, (0x870u + v_off) << 4, 4);
-        lifted::Context sc = c;
-        sc.r[5] = kWeatherXyzScratchAddr;
-        sc.r[31] = ra;
-        g_overrides.at(kAddrWeatherSprite)(sc);
-    };
-    emit_layer(ra1, sx1, sy1);
-    emit_layer(ra2, sx2, sy2);
+void WriteFloat(u32 addr, float v) {
+    u8* p = g_mem.Translate(addr, 4);
+    std::memcpy(p, &v, 4);
 }
 
-void MockStage30Weather(lifted::Context& c) {
-    MockStageWeatherHook(c, kRaStage30Layer1, 64u, 2u, kRaStage30Layer2, 32u, 1u);
+float ReadFloat(u32 addr) {
+    float f = 0.0f;
+    std::memcpy(&f, g_mem.Translate(addr, 4), 4);
+    return f;
 }
 
-void MockStage31Weather(lifted::Context& c) {
-    MockStageWeatherHook(c, kRaStage31Layer1, 12u, 6u, kRaStage31Layer2, 6u, 3u);
+void MockStage72Distort(lifted::Context&) {
+    ++g_stage72_calls;
+    WriteFloat(kStageDistortAmpAddr + 0u, ReadFloat(kStageDistortAmpAddr + 0u) * 0.9f);
+    WriteFloat(kStageDistortAmpAddr + 4u, ReadFloat(kStageDistortAmpAddr + 4u) * 0.9f);
+}
+
+void MockStage74Distort(lifted::Context&) {
+    ++g_stage74_calls;
+    WriteFloat(kStageDistortAmpAddr + 0u, ReadFloat(kStageDistortAmpAddr + 0u) * 0.9f);
+    WriteFloat(kStageDistortAmpAddr + 4u, ReadFloat(kStageDistortAmpAddr + 4u) * 0.9f);
 }
 
 void MockStageVramScroll(lifted::Context&) { ++g_vram_scroll_calls; }
 
 void MockMsgBoxOverride(lifted::Context&) { ++g_msg_box_override_calls; }
 void MockMsgTextOverride(lifted::Context&) { ++g_msg_text_override_calls; }
-
-void WriteFloat(u32 addr, float v) {
-    u8* p = g_mem.Translate(addr, 4);
-    std::memcpy(p, &v, 4);
-}
 
 void WriteScaledMat4(u32 addr, float sx, float sy, float sz, float yaw, float tx, float ty, float tz) {
     const float cy = std::cos(yaw);
@@ -216,12 +250,6 @@ void WriteVec3(u32 addr, float x, float y, float z) {
     float v[3] = {x, y, z};
     u8* p = g_mem.Translate(addr, 12);
     std::memcpy(p, v, 12);
-}
-
-float ReadFloat(u32 addr) {
-    float f = 0.0f;
-    std::memcpy(&f, g_mem.Translate(addr, 4), 4);
-    return f;
 }
 
 float RowLen3(u32 mat_addr, int row) {
@@ -259,9 +287,40 @@ void CheckNear(float got, float want, float eps, const char* msg) {
     }
 }
 
+void RunMockLockReticle(lifted::Context& c, u32 project_ra) {
+    ++g_lock_reticle_draw_calls;
+    const u32 gp = u32(c.r[28]);
+    const u32 slot = u32(c.r[4]);
+    const u32 freeze = u32(g_mem.Read(gp + kGpFreezeCounter, 4));
+    g_freeze_at_lock_reticle_draw = freeze;
+
+    const u32 scratch_out = 0x00602000u;
+    lifted::Context pc = c;
+    pc.r[4] = slot + 0x30u;
+    pc.r[5] = scratch_out;
+    pc.r[31] = project_ra;
+    F_00125D60(pc);
+    ac2::HighFpsOnLockReticleProject(project_ra, slot + 0x30u, scratch_out);
+
+    s32 draw_x = s32(g_mem.Read(scratch_out + 0x0u, 4)) & ~0xF;
+    s32 draw_y = s32(g_mem.Read(scratch_out + 0x4u, 4)) & ~0xF;
+    if (freeze == 0u) {
+        auto step_smooth = [](s32 prev, s32 raw) -> s32 {
+            const s32 d = (raw - prev) >> 2;
+            return (d == 0) ? raw : s32(float(prev) + float(d));
+        };
+        draw_x = step_smooth(s32(g_mem.Read(slot + 0x70u, 4)), draw_x);
+        draw_y = step_smooth(s32(g_mem.Read(slot + 0x74u, 4)), draw_y);
+        g_mem.Write(slot + 0x70u, u32(draw_x), 4);
+        g_mem.Write(slot + 0x74u, u32(draw_y), 4);
+    }
+    g_lock_reticle_drawn_x = draw_x;
+    g_lock_reticle_drawn_y = draw_y;
+}
+
 }  // namespace
 
-// Minimal ps2host / generated / lifted / ac2 stubs.
+// Minimal ps2host / generated / lifted stubs.
 namespace generated {
 u8* ram_base = nullptr;
 u8* scratchpad_base = nullptr;
@@ -323,7 +382,10 @@ void HighFpsStepped() {}
 void HighFpsPicture() {}
 int HighFpsSteps(unsigned, int) { return g_next_steps; }
 void HighFpsBlank() {}
-void HighFpsLeave(const char*) { g_high_fps_active = false; }
+void HighFpsLeave(const char*) {
+    g_high_fps_active = false;
+    ++g_leave_calls;
+}
 bool HighFpsActive() { return g_high_fps_active; }
 float HighFpsPictureTime() { return g_picture_time; }
 
@@ -333,41 +395,32 @@ namespace ac2 {
 void WidescreenOnFrame() {}
 }  // namespace ac2
 
-// Lifted guest function stubs.
-void F_00101F10(lifted::Context&) {}
-void F_00108C88(lifted::Context& c) { c.r[2] = 0; }
-void F_0010A8B8(lifted::Context&) {}
-void F_0010C950(lifted::Context& c) {
-    const u32 xyz = u32(c.r[5]);
-    g_weather_quads.push_back(WeatherQuadRecord{
-        u32(c.r[31]),
-        u32(g_mem.Read(xyz + 0x00u, 4)),
-        u32(g_mem.Read(xyz + 0x04u, 4)),
-        u32(g_mem.Read(xyz + 0x10u, 4)),
-        u32(g_mem.Read(xyz + 0x14u, 4)),
-    });
+// Lifted guest function stubs for SLUS_202.49.
+void F_00102BD0(lifted::Context&) {}
+void F_001089F8(lifted::Context&) {}
+void F_0010AE08(lifted::Context&) {}
+void F_0010EEC0(lifted::Context& c) {
+    const u32 ptr = u32(c.r[4]);
+    if (ptr == kVif1CamSentinel) {
+        ++g_vif1_cam_kick_calls;
+        g_rview_tx_at_vif1_cam = ReadFloat(kRenderViewAddr + 0x30u);
+        g_rvp_tx_at_vif1_cam = ReadFloat(kRenderViewProjAddr + 0x30u);
+    } else if (ptr == kTerrainChainSentinel) {
+        ++g_vif1_terrain_kick_calls;
+        g_ac_bone00_x_at_vif1_kick = ReadFloat(kAcBoneBase + 0x30u);
+        g_part_bone00_x_at_vif1_kick = ReadFloat(kAcPartBoneBase + 0x30u);
+    }
 }
-void F_0010E1B0(lifted::Context& c) {
-    ++g_vif1_kick_calls;
-    g_last_kicked_ptr = u32(c.r[4]);
-    g_ac_bone00_x_at_vif1_kick = ReadFloat(kAcBoneBase + 0x30u);
-    g_part_bone00_x_at_vif1_kick = ReadFloat(kAcPartBoneBase + 0x30u);
+void F_00116628(lifted::Context&) {}
+void F_00123C10(lifted::Context&) {
+    g_marker_rvp_tx_seen = ReadFloat(kRenderViewProjAddr + 0x30u);
+    g_marker_ac_pos_x_seen = ReadFloat(kAcObjAddr + 0x10u);
 }
-void F_001102F8(lifted::Context&) {}
-void F_00115078(lifted::Context&) {}
-void F_0012B5D0(lifted::Context&) {}
-void F_00159080(lifted::Context& c) {
-    // Mirrors F_00159080 for slot 0: projects slot+0x30 through 0x002B5D80,
-    // invokes HighFpsOnLockReticleProject (just as widescreen's Project3DOverride
-    // does), and applies internal smoothing only when gp+kGpFreezeCounter == 0.
-    ++g_lock_reticle_draw_calls;
-    const u32 gp = u32(c.r[28]);
-    const u32 slot = u32(c.r[4]);
-    const u32 freeze = u32(g_mem.Read(gp + kGpFreezeCounter, 4));
-    g_freeze_at_lock_reticle_draw = freeze;
-
+void F_00125D60(lifted::Context& c) {
+    const u32 pos_ptr = u32(c.r[4]);
+    const u32 out_ptr = u32(c.r[5]);
     float pos[4];
-    std::memcpy(pos, g_mem.Translate(slot + 0x30u, 16), 16);
+    std::memcpy(pos, g_mem.Translate(pos_ptr, 16), 16);
     float vp[16];
     std::memcpy(vp, g_mem.Translate(kRenderViewProjAddr, 64), 64);
     float clip[4];
@@ -375,28 +428,11 @@ void F_00159080(lifted::Context& c) {
         clip[col] = pos[0] * vp[col] + pos[1] * vp[4 + col] + pos[2] * vp[8 + col] + pos[3] * vp[12 + col];
     }
     const float q = 1.0f / clip[3];
-    const u32 scratch_out = 0x00602000u;
-    g_mem.Write(scratch_out + 0x0u, u32(s32(clip[0] * q * 16.0f)), 4);
-    g_mem.Write(scratch_out + 0x4u, u32(s32(clip[1] * q * 16.0f)), 4);
-    g_mem.Write(scratch_out + 0x8u, u32(s32(clip[2] * q * 16.0f)), 4);
-    ac2::HighFpsOnLockReticleProject(kRaLockReticleProject, slot + 0x30u, scratch_out);
-
-    s32 draw_x = s32(g_mem.Read(scratch_out + 0x0u, 4)) & ~0xF;
-    s32 draw_y = s32(g_mem.Read(scratch_out + 0x4u, 4)) & ~0xF;
-    if (freeze == 0u) {
-        auto step_smooth = [](s32 prev, s32 raw) -> s32 {
-            const s32 d = (raw - prev) >> 2;
-            return (d == 0) ? raw : s32(float(prev) + float(d));
-        };
-        draw_x = step_smooth(s32(g_mem.Read(slot + 0x70u, 4)), draw_x);
-        draw_y = step_smooth(s32(g_mem.Read(slot + 0x74u, 4)), draw_y);
-        g_mem.Write(slot + 0x70u, u32(draw_x), 4);
-        g_mem.Write(slot + 0x74u, u32(draw_y), 4);
-    }
-    g_lock_reticle_drawn_x = draw_x;
-    g_lock_reticle_drawn_y = draw_y;
+    g_mem.Write(out_ptr + 0x0u, u32(s32(clip[0] * q * 16.0f)), 4);
+    g_mem.Write(out_ptr + 0x4u, u32(s32(clip[1] * q * 16.0f)), 4);
+    g_mem.Write(out_ptr + 0x8u, u32(s32(clip[2] * q * 16.0f)), 4);
 }
-void F_0012B600(lifted::Context& c) {
+void F_00130BD8(lifted::Context&) {
     ++g_scene_render_calls;
     if (g_enable_booster_probe) {
         g_booster0_tx_at_render = ReadFloat(kBoosterMat0Addr + 0x30u);
@@ -407,48 +443,64 @@ void F_0012B600(lifted::Context& c) {
         g_part2_rot_x_at_render = ReadFloat(kParticle2Addr + 0x90u);
         g_part2_scale_x_at_render = ReadFloat(kParticle2Addr + 0xA0u);
     }
-    if (g_enable_lockon_probe) {
-        g_ac_struct_pos_x_at_render = ReadFloat(kAcArrayBase + 0x50u);
-        g_ac_pitch_at_render = ReadFloat(kAcArrayBase + 0x30u);
-        g_ac_yaw_at_render = ReadFloat(kAcArrayBase + 0x64u);
-        g_fcs_aim_yaw_at_render = ReadFloat(kAcArrayBase + 0x108u);
-        g_slot0_pos_x_at_render = ReadFloat(kAcArrayBase + 0x130u + 0x30u);
-        lifted::Context lc = c;
-        lc.r[4] = kAcArrayBase + 0x130u;
-        lc.r[5] = 1u;
-        lc.r[6] = 0u;
-        if (!ac2::HighFpsOnLockReticleMain(lc)) {
-            F_00159080(lc);
-        }
-    }
 }
-void F_0012CA78(lifted::Context& c) {
-    // Mirrors the real F_0012CA78: copies bone+0x40 -> bone+0x00 for ACs and
-    // AC parts, then publishes the VIF1 DMA chain head at gp + 0xFFFFB27C.
+void F_00130C60(lifted::Context&) {
+    ++g_fade_render_calls;
+    const u16 ctr = u16(g_mem.Read(kMissionStateAddr + 1u, 2));
+    g_mem.Write(kMissionStateAddr + 1u, ctr + 1u, 2);
+    g_mem.Write(kMissionStateAddr + 5u, 1u, 1);  // +0x122 exit flag
+    g_mem.Write(kReplayStateAddr + 0u, 2u, 1);   // +0x133
+    g_mem.Write(kReplayStateAddr + 1u, 3u, 1);   // +0x134
+}
+void F_00133E30(lifted::Context&) { ++g_dynobj_build_calls; }
+void F_00134170(lifted::Context& c) {
     ++g_terrain_build_calls;
+    g_terrain_a0_seen = c.r[4];
+    g_terrain_a1_seen = c.r[5];
     g_ac_bone_x_at_terrain_build = ReadFloat(kAcBoneBase + 0x40u + 0x30u);
     g_part_bone_x_at_terrain_build = ReadFloat(kAcPartBoneBase + 0x40u + 0x30u);
+    g_part23_bone_x_at_terrain_build = ReadFloat(kAcPart23BoneBase + 0x40u + 0x30u);
+    g_prop_x_at_terrain_build = ReadFloat(kPropObjBase + 0x10u);
     g_ac_pos_x_at_terrain_build = ReadFloat(kAcObjAddr + 0x10u);
     g_rvp_tx_at_terrain_build = ReadFloat(kRenderViewProjAddr + 0x30u);
     CopyMat4(kAcBoneBase, kAcBoneBase + 0x40u);
     CopyMat4(kAcPartBoneBase, kAcPartBoneBase + 0x40u);
     g_mem.Write(u32(c.r[28]) + kGpVif1TerrainPtr, kTerrainChainSentinel, 4);
 }
-void F_00196F38(lifted::Context&) {}
-void F_00197748(lifted::Context&) {}
-void F_001978D0(lifted::Context&) {}
-void F_00197EF8(lifted::Context&) {}
-void F_00198708(lifted::Context&) {}
-void F_00199780(lifted::Context&) {}
-void F_00199AA8(lifted::Context&) {}
-void F_00199AF8(lifted::Context&) { ++g_msg_render_orig_calls; }
-void F_001AB248(lifted::Context&) {}
-void F_00277438(lifted::Context&) {}
-void F_00281BA0(lifted::Context&) {}
+void F_00163618(lifted::Context& c) { RunMockLockReticle(c, kRaLockReticleProject0); }
+void F_00164098(lifted::Context& c) { RunMockLockReticle(c, kRaLockReticleProject1); }
+void F_00163298(lifted::Context& c) { RunMockLockReticle(c, kRaLockReticleProject2); }
+void F_00163128(lifted::Context& c) {
+    const u32 ac = kAcArrayBase + u32(c.r[4]) * kAcStructStride;
+    g_ac_struct_pos_x_at_fcs = ReadFloat(ac + 0x50u);
+    g_ac_pitch_at_fcs = ReadFloat(ac + 0x30u);
+    g_ac_yaw_at_fcs = ReadFloat(ac + 0x64u);
+    g_fcs_aim_yaw_at_fcs = ReadFloat(ac + 0x108u);
+    g_slot0_pos_x_at_fcs = ReadFloat(ac + 0x130u + 0x30u);
+
+    lifted::Context lc = c;
+    lc.r[4] = ac + 0x130u;
+    lc.r[5] = 1u;
+    lc.r[6] = 0u;
+    auto fn = (g_lock_reticle_mode == 0)   ? F_00163618
+              : (g_lock_reticle_mode == 1) ? F_00164098
+                                           : F_00163298;
+    if (!ac2::HighFpsOnLockReticleFunc(lc, fn)) {
+        fn(lc);
+    }
+}
+void F_0019EAA0(lifted::Context&) {}
+void F_0019F2A0(lifted::Context&) {}
+void F_001A16D0(lifted::Context&) { ++g_msg_render_orig_calls; }
+void F_002AC610(lifted::Context&) {}
+void F_002BACF8(lifted::Context&) {}
+
+void F_00125D60(lifted::Context& c);
 
 namespace {
 
-void SetupAcAndCamera(float cam_tx, float ac_x, float part_x) {
+void SetupAcAndCamera(float cam_tx, float ac_x, float part_x, float prop_x = 0.0f) {
+    g_mem.Write(kGameModeAddr, 0u, 1);
     // Projection = identity so ViewProj == View.
     WriteIdentityMat4(kProjMatrixAddr, 0.0f, 0.0f, 0.0f);
     // View matrix: row 3 = (-eye_x, 0, 0, 1), so eye_x = -cam_tx.
@@ -456,67 +508,103 @@ void SetupAcAndCamera(float cam_tx, float ac_x, float part_x) {
     WriteIdentityMat4(kInvViewRotAddr, 0.0f, 0.0f, 0.0f);
     WriteIdentityMat4(kViewProjMatrixAddr, cam_tx, 0.0f, 0.0f);
 
+    g_mem.Write(kGpBase + kGpVif1CamPtr, kVif1CamSentinel, 4);
     g_mem.Write(kGpBase + kGpAcCount, 1u, 4);
     g_mem.Write(kGpBase + kGpActivePlayer, 0u, 4);
-    g_mem.Write(kGpBase + kGpMapHeaderPtr, 0u, 4);
 
-    // AC object at 0x002C2B00 with 1 bone at kAcBoneBase.
+    // Map header with 0 scene objs, 1 prop obj, 0 enemy objs.
+    g_mem.Write(kGpBase + kGpMapHeaderPtr, kMapHeaderAddr, 4);
+    g_mem.Write(kMapHeaderAddr + 0u, 0u, 2);
+    g_mem.Write(kMapHeaderAddr + 2u, 1u, 2);
+    g_mem.Write(kMapHeaderAddr + 4u, 0u, 2);
+    g_mem.Write(kGpBase + kGpSceneObjsPtr, 0u, 4);
+    g_mem.Write(kGpBase + kGpPropObjsPtr, kPropObjBase, 4);
+    g_mem.Write(kGpBase + kGpEnemyObjsPtr, 0u, 4);
+    WriteIdentityMat4(kPropObjBase + 0x40u, prop_x, 0.0f, 0.0f);
+    WriteVec3(kPropObjBase + 0x10u, prop_x, 0.0f, 0.0f);
+
+    // AC object at 0x0031B380 with 1 bone at kAcBoneBase.
     g_mem.Write(kAcObjAddr + 0x04u, 1u, 2);
     g_mem.Write(kAcObjAddr + 0xA0u, kAcBoneBase, 4);
     WriteVec3(kAcObjAddr + 0x10u, ac_x, 0.0f, 0.0f);
     WriteIdentityMat4(kAcBoneBase + 0x40u, ac_x, 0.0f, 0.0f);
 
-    // AC part 0 at 0x002CE400 with 1 bone at kAcPartBoneBase.
+    // AC part 0 (0x00332580) and part 23 (24th entry, 6*4 ACs).
     g_mem.Write(kAcPart0Addr + 0x04u, 1u, 2);
     g_mem.Write(kAcPart0Addr + 0xA0u, kAcPartBoneBase, 4);
     WriteIdentityMat4(kAcPartBoneBase + 0x40u, part_x, 0.0f, 0.0f);
+
+    g_mem.Write(kAcPart23Addr + 0x04u, 1u, 2);
+    g_mem.Write(kAcPart23Addr + 0xA0u, kAcPart23BoneBase, 4);
+    WriteIdentityMat4(kAcPart23BoneBase + 0x40u, part_x + 5.0f, 0.0f, 0.0f);
 }
 
-void RunMissionFrame(bool active_high_fps, int steps, float t, float next_cam_tx, float next_ac_x, float next_part_x) {
+void RunMissionFrame(bool active_high_fps, int steps, float t, float next_cam_tx, float next_ac_x, float next_part_x,
+                     float next_prop_x = 0.0f) {
     g_high_fps_active = active_high_fps;
     g_next_steps = steps;
     g_picture_time = t;
 
-    // 1. VsyncSwap (0x00108458)
+    // 1. VsyncSwap (0x00108480)
     {
         auto c = MakeCtx(kRaMissionVsync);
-        g_overrides.at(0x0010A8B8u)(c);
+        g_overrides.at(kAddrVsyncSwap)(c);
     }
 
-    // 2. Game copies 0x002B5C00 -> 0x002B5D80 (0x0010846C)
+    // 2. Game copies ViewProj -> RenderViewProj and View -> RenderView
     CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+    CopyMat4(kRenderViewAddr, kViewMatrixAddr);
 
-    // 3. Terrain/AC/enemy build (0x00108494) + immediate kick if pointer != 0 (0x001084A8)
+    // 3. VU1 camera upload (0x001084DC)
+    {
+        auto c = MakeCtx(kRaMissionVif1Cam);
+        c.r[4] = g_mem.Read(kGpBase + kGpVif1CamPtr, 4);
+        g_overrides.at(kAddrVif1Kick)(c);
+    }
+
+    // 4. Terrain/AC/enemy build (0x001084E8) + immediate kick if pointer != 0
     {
         auto c = MakeCtx(kRaMissionTerrainBuild);
-        g_overrides.at(0x0012CA78u)(c);
+        c.r[4] = 1ull;
+        c.r[5] = 2ull;  // active camera/player arg
+        g_overrides.at(kAddrTerrainBuild)(c);
         const u32 chain = u32(g_mem.Read(kGpBase + kGpVif1TerrainPtr, 4));
         if (chain != 0u) {
             c.r[4] = chain;
-            F_0010E1B0(c);
+            F_0010EEC0(c);
         }
     }
 
-    // 4. Simulation step (runs only when gp + kGpFreezeCounter == 0)
-    if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
-        SetupAcAndCamera(next_cam_tx, next_ac_x, next_part_x);
+    // 5. Object depth-sort (0x00108504)
+    {
+        auto c = MakeCtx(kRaMissionDynObjBuild);
+        g_overrides.at(kAddrDynObjBuild)(c);
     }
 
-    // 5. SceneRender (0x00108B04)
+    // 6. Simulation step (runs only when gp + kGpFreezeCounter == 0)
+    if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
+        SetupAcAndCamera(next_cam_tx, next_ac_x, next_part_x, next_prop_x);
+    }
+
+    // 7. SceneRender (0x00108820)
     {
         auto c = MakeCtx(kRaMissionSceneRender);
         c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
-        g_overrides.at(0x0012B600u)(c);
+        g_overrides.at(kAddrSceneRender)(c);
     }
+}
+
+void LeaveMission() {
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(kAddrVsyncSwap)(leave_ctx);
 }
 
 void TestSubtitleDispatchesThroughOverrides() {
     g_msg_box_override_calls = 0;
     g_msg_text_override_calls = 0;
-    g_overrides[0x00199098u] = MockMsgBoxOverride;
-    g_overrides[0x00198D80u] = MockMsgTextOverride;
+    g_overrides[kAddrMsgBoxDraw] = MockMsgBoxOverride;
+    g_overrides[kAddrMsgTextDraw] = MockMsgTextOverride;
 
-    // Put mission loop into a non-step picture (steps = 0).
     SetupAcAndCamera(0.0f, 0.0f, 0.0f);
     RunMissionFrame(true, 0, 0.5f, 0.0f, 0.0f, 0.0f);
     Check(ac2::HighFpsShouldSkipStep(), "non-step frame sets HighFpsShouldSkipStep()");
@@ -531,114 +619,120 @@ void TestSubtitleDispatchesThroughOverrides() {
     g_msg_render_orig_calls = 0;
     {
         auto c = MakeCtx(kRaMissionMsgRender);
-        g_overrides.at(0x00199AF8u)(c);
+        g_overrides.at(kAddrMsgRender)(c);
     }
 
-    Check(g_msg_render_orig_calls == 0, "non-step MsgRender does not advance F_00199AF8 state");
+    Check(g_msg_render_orig_calls == 0, "non-step MsgRender does not advance F_001A16D0 state");
     Check(g_mem.Read(kMessageBoxBase + 0xFCu, 4) == 42u, "non-step MsgRender preserves subtitle counter");
-    Check(g_msg_box_override_calls == 1, "non-step state 2 invokes MsgBoxDraw override (0x00199098)");
-    Check(g_msg_text_override_calls == 1, "non-step state 2 invokes MsgTextDraw override (0x00198D80)");
+    Check(g_msg_box_override_calls == 1, "non-step state 2 invokes MsgBoxDraw override (0x001A0BF0)");
+    Check(g_msg_text_override_calls == 1, "non-step state 2 invokes MsgTextDraw override (0x001A08C0)");
     Check(g_dispatches.size() == 2, "state 2 dispatches exactly 2 lifted::Call targets");
     if (g_dispatches.size() == 2) {
-        Check(g_dispatches[0].target == 0x00199098u && g_dispatches[0].a0 == 0x3E7u,
-              "state 2 box call passes a0 = 0x3E7");
-        Check(g_dispatches[1].target == 0x00198D80u && g_dispatches[1].a0 == 0xAAu && g_dispatches[1].a1 == 0xA7u &&
+        Check(g_dispatches[0].target == kAddrMsgBoxDraw && g_dispatches[0].ra == 0x001A1874u &&
+                  g_dispatches[0].a0 == 0x3E7u,
+              "state 2 box call passes a0 = 0x3E7 and ra = 0x001A1874");
+        Check(g_dispatches[1].target == kAddrMsgTextDraw && g_dispatches[1].ra == 0x001A1888u &&
+                  g_dispatches[1].a0 == 0xAAu && g_dispatches[1].a1 == 0xA7u &&
                   g_dispatches[1].a2 == kMessageBoxBase && g_dispatches[1].a3 == 42u,
-              "state 2 text call passes (0xAA, 0xA7, 0x003E8C80, counter)");
+              "state 2 text call passes (0xAA, 0xA7, 0x00459E00, counter)");
     }
 
-    // Also verify state 1 (opening) and state 3 (closing) dispatch MsgBoxDraw through overrides.
+    // Verify state 1 (opening) and state 3 (closing).
     g_mem.Write(kMessageBoxBase + 0xF8u, 1u, 2);
     g_mem.Write(kMessageBoxBase + 0xFCu, 7u, 4);
     g_dispatches.clear();
     {
         auto c = MakeCtx(kRaMissionMsgRender);
-        g_overrides.at(0x00199AF8u)(c);
+        g_overrides.at(kAddrMsgRender)(c);
     }
     Check(g_msg_box_override_calls == 2 && g_msg_text_override_calls == 1,
           "state 1 dispatches only MsgBoxDraw override");
-    Check(g_dispatches.size() == 1 && g_dispatches[0].target == 0x00199098u && g_dispatches[0].a0 == 7u,
-          "state 1 passes current counter to MsgBoxDraw");
+    Check(g_dispatches.size() == 1 && g_dispatches[0].target == kAddrMsgBoxDraw && g_dispatches[0].ra == 0x001A1794u &&
+              g_dispatches[0].a0 == 7u,
+          "state 1 passes current counter and ra = 0x001A1794");
 
     g_mem.Write(kMessageBoxBase + 0xF8u, 3u, 2);
     g_mem.Write(kMessageBoxBase + 0xFCu, 11u, 4);
     g_dispatches.clear();
     {
         auto c = MakeCtx(kRaMissionMsgRender);
-        g_overrides.at(0x00199AF8u)(c);
+        g_overrides.at(kAddrMsgRender)(c);
     }
     Check(g_msg_box_override_calls == 3 && g_msg_text_override_calls == 1,
           "state 3 dispatches only MsgBoxDraw override");
-    Check(g_dispatches.size() == 1 && g_dispatches[0].target == 0x00199098u && g_dispatches[0].a0 == 11u,
-          "state 3 passes current counter to MsgBoxDraw");
+    Check(g_dispatches.size() == 1 && g_dispatches[0].target == kAddrMsgBoxDraw && g_dispatches[0].ra == 0x001A18D0u &&
+              g_dispatches[0].a0 == 11u,
+          "state 3 passes current counter and ra = 0x001A18D0");
 
-    // Leave mission to clean up state for the next test.
-    auto leave_ctx = MakeCtx(0x00101234u);
-    g_overrides.at(0x0010A8B8u)(leave_ctx);
+    LeaveMission();
 }
 
 void TestAcAndPartBonesInterpolatedBeforeVif1Kick() {
+    g_dynobj_build_calls = 0;
     g_terrain_build_calls = 0;
-    g_vif1_kick_calls = 0;
+    g_vif1_cam_kick_calls = 0;
+    g_vif1_terrain_kick_calls = 0;
     g_scene_render_calls = 0;
 
-    // Seed initial canonical state at step 0: cam = 0, ac = 0, part = 0.
-    SetupAcAndCamera(0.0f, 0.0f, 0.0f);
+    SetupAcAndCamera(0.0f, 0.0f, 0.0f, 0.0f);
 
-    // Step 1: advance canonical state to cam = -10, ac = 10, part = 20 (t = 1.0, first step has no prev yet).
-    RunMissionFrame(true, 1, 1.0f, -10.0f, 10.0f, 20.0f);
-    Check(g_terrain_build_calls == 1, "step 1 runs deferred F_0012CA78 once");
-    Check(g_vif1_kick_calls == 1 && g_last_kicked_ptr == kTerrainChainSentinel, "step 1 kicks VIF1 once");
+    // Step 1: advance canonical state to cam = -10, ac = 10, part = 20, prop = 30.
+    RunMissionFrame(true, 1, 1.0f, -10.0f, 10.0f, 20.0f, 30.0f);
+    Check(g_dynobj_build_calls == 1, "step 1 runs deferred F_00133E30 once");
+    Check(g_vif1_cam_kick_calls == 1, "step 1 kicks deferred VU1 camera VIF1 once");
+    Check(g_terrain_build_calls == 1, "step 1 runs deferred F_00134170 once");
+    Check(g_terrain_a0_seen == 1ull && g_terrain_a1_seen == 2ull, "step 1 forwards F_00134170(a0, a1)");
+    Check(g_vif1_terrain_kick_calls == 1, "step 1 kicks terrain VIF1 once");
     CheckNear(g_ac_bone00_x_at_vif1_kick, 10.0f, 1e-3f, "step 1 AC bone+0x00 matches step 1 pose");
-    CheckNear(g_rvp_tx_at_terrain_build, -10.0f, 1e-3f, "step 1 0x002B5D80 aligned with 0x002B5C00");
+    CheckNear(g_rview_tx_at_vif1_cam, -10.0f, 1e-3f, "step 1 RenderView 0x002FC100 aligned with View");
+    CheckNear(g_rvp_tx_at_vif1_cam, -10.0f, 1e-3f, "step 1 RenderViewProj 0x002FC500 aligned with ViewProj");
 
-    // Step 2 (STEP picture at t = 0.25): normal motion (+2.0 units/step -> cam -12, ac 12, part 22).
-    // Before our fix, F_0012CA78 ran BEFORE step 2 and copied stale 10.0 into bone+0x00 while camera was at -10.5!
-    RunMissionFrame(true, 1, 0.25f, -12.0f, 12.0f, 22.0f);
-    Check(g_terrain_build_calls == 2, "step 2 runs deferred F_0012CA78 once");
-    Check(g_vif1_kick_calls == 2, "step 2 kicks VIF1 once");
-    CheckNear(g_ac_bone_x_at_terrain_build, 10.5f, 1e-3f, "step 2 F_0012CA78 sees interpolated AC bone+0x40 (t=0.25)");
-    CheckNear(g_part_bone_x_at_terrain_build, 20.5f, 1e-3f, "step 2 F_0012CA78 sees interpolated AC part bone+0x40");
-    CheckNear(g_ac_pos_x_at_terrain_build, 10.5f, 1e-3f, "step 2 F_0012CA78 sees interpolated AC pos+0x10");
-    CheckNear(g_rvp_tx_at_terrain_build, -10.5f, 1e-3f, "step 2 F_0012CA78 sees interpolated camera 0x002B5D80");
+    // Step 2 (STEP picture at t = 0.25): cam -12, ac 12, part 22, prop 34.
+    RunMissionFrame(true, 1, 0.25f, -12.0f, 12.0f, 22.0f, 34.0f);
+    Check(g_dynobj_build_calls == 2, "step 2 runs deferred F_00133E30 once");
+    Check(g_vif1_cam_kick_calls == 2, "step 2 kicks deferred VU1 camera VIF1 once");
+    Check(g_terrain_build_calls == 2, "step 2 runs deferred F_00134170 once");
+    Check(g_vif1_terrain_kick_calls == 2, "step 2 kicks terrain VIF1 once");
+    CheckNear(g_rview_tx_at_vif1_cam, -10.5f, 1e-3f, "step 2 VU1 cam upload sees interpolated RenderView (t=0.25)");
+    CheckNear(g_rvp_tx_at_vif1_cam, -10.5f, 1e-3f, "step 2 VU1 cam upload sees interpolated RenderViewProj (t=0.25)");
+    CheckNear(g_ac_bone_x_at_terrain_build, 10.5f, 1e-3f, "step 2 F_00134170 sees interpolated AC bone+0x40 (t=0.25)");
+    CheckNear(g_part_bone_x_at_terrain_build, 20.5f, 1e-3f, "step 2 F_00134170 sees interpolated AC part 0 bone+0x40");
+    CheckNear(g_part23_bone_x_at_terrain_build, 25.5f, 1e-3f, "step 2 F_00134170 sees interpolated AC part 23 bone+0x40");
+    CheckNear(g_prop_x_at_terrain_build, 31.0f, 1e-3f, "step 2 F_00134170 sees interpolated prop array pos+0x10");
+    CheckNear(g_ac_pos_x_at_terrain_build, 10.5f, 1e-3f, "step 2 F_00134170 sees interpolated AC pos+0x10");
+    CheckNear(g_rvp_tx_at_terrain_build, -10.5f, 1e-3f, "step 2 F_00134170 sees interpolated camera 0x002FC500");
     CheckNear(g_ac_bone00_x_at_vif1_kick, 10.5f, 1e-3f, "step 2 VIF1 kick renders interpolated AC bone+0x00 (t=0.25)");
-    CheckNear(g_part_bone00_x_at_vif1_kick, 20.5f, 1e-3f, "step 2 VIF1 kick renders interpolated AC part bone+0x00");
-    // Canonical RAM must be restored right after SceneRender!
+    CheckNear(g_part_bone00_x_at_vif1_kick, 20.5f, 1e-3f, "step 2 VIF1 kick renders interpolated part bone+0x00");
+    // Canonical RAM must be restored right after SceneRender.
+    CheckNear(ReadFloat(kRenderViewAddr + 0x30u), -10.0f, 1e-3f, "step 2 restores pre-place RenderView");
+    CheckNear(ReadFloat(kViewMatrixAddr + 0x30u), -12.0f, 1e-3f, "step 2 restores canonical View");
     CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 12.0f, 1e-3f, "step 2 restores canonical AC bone+0x40");
-    CheckNear(ReadFloat(kAcPartBoneBase + 0x40u + 0x30u), 22.0f, 1e-3f, "step 2 restores canonical AC part bone+0x40");
-    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 12.0f, 1e-3f, "step 2 restores canonical AC pos+0x10");
+    CheckNear(ReadFloat(kAcPart23BoneBase + 0x40u + 0x30u), 27.0f, 1e-3f, "step 2 restores canonical part 23 bone+0x40");
+    CheckNear(ReadFloat(kPropObjBase + 0x10u), 34.0f, 1e-3f, "step 2 restores canonical prop pos+0x10");
 
-    // Frame 3 (NON-STEP picture at t = 0.75): canonical stays at 12 (prev=10, curr=12).
-    // Before our fix, F_0012CA78 ran before PlaceSceneBetween and snapped AC bone+0x00 to 12.0 while camera was -11.5!
-    RunMissionFrame(true, 0, 0.75f, -999.0f, 999.0f, 999.0f);
-    Check(g_terrain_build_calls == 3, "non-step frame runs deferred F_0012CA78 once");
-    Check(g_vif1_kick_calls == 3, "non-step frame kicks VIF1 once");
+    // Frame 3 (NON-STEP picture at t = 0.75): canonical stays at cam=-12, ac=12, part=22, prop=34.
+    RunMissionFrame(true, 0, 0.75f, -999.0f, 999.0f, 999.0f, 999.0f);
+    Check(g_vif1_cam_kick_calls == 3, "non-step frame kicks deferred VU1 camera VIF1 once");
+    Check(g_terrain_build_calls == 3, "non-step frame runs deferred F_00134170 once");
+    Check(g_vif1_terrain_kick_calls == 3, "non-step frame kicks terrain VIF1 once");
     Check(g_scene_render_calls == 3, "SceneRender ran once per frame");
+    CheckNear(g_rview_tx_at_vif1_cam, -11.5f, 1e-3f, "non-step VU1 cam upload sees interpolated RenderView (t=0.75)");
     CheckNear(g_ac_bone00_x_at_vif1_kick, 11.5f, 1e-3f, "non-step VIF1 kick renders interpolated AC bone+0x00 (t=0.75)");
     CheckNear(g_part_bone00_x_at_vif1_kick, 21.5f, 1e-3f, "non-step VIF1 kick renders interpolated part bone+0x00");
-    CheckNear(g_ac_pos_x_at_terrain_build, 11.5f, 1e-3f, "non-step F_0012CA78 sees interpolated AC pos+0x10");
-    CheckNear(g_rvp_tx_at_terrain_build, -11.5f, 1e-3f, "non-step F_0012CA78 sees interpolated camera 0x002B5D80");
-    // Canonical RAM must still be intact after non-step frame!
+    CheckNear(g_prop_x_at_terrain_build, 33.0f, 1e-3f, "non-step F_00134170 sees interpolated prop pos+0x10 (t=0.75)");
     CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 12.0f, 1e-3f, "non-step restores canonical AC bone+0x40");
     CheckNear(ReadFloat(kAcObjAddr + 0x10u), 12.0f, 1e-3f, "non-step restores canonical AC pos+0x10");
 
-    // Leave mission cleanly.
-    auto leave_ctx = MakeCtx(0x00101234u);
-    g_overrides.at(0x0010A8B8u)(leave_ctx);
+    LeaveMission();
 }
 
 void TestBoosterFlameMatrixInterpolatedAndRestored() {
     g_enable_booster_probe = true;
-    g_enable_lockon_probe = false;
 
     auto setup_boosters = [](float cam_tx, float ac_x, float sx0, float sz0, float yaw0, float sz1, float rot2,
                              float scale2) {
         SetupAcAndCamera(cam_tx, ac_x, ac_x);
 
-        // 3 active entries in kParticleListAddr (0x003C1780):
-        //   0: AC main booster flame (flags=0x81, mat_ptr=kBoosterMat0Addr)
-        //   1: AC booster flame igniting from zero scale (flags=0x81, mat_ptr=kBoosterMat1Addr)
-        //   2: Non-0x80 rotating/scaling particle (flags=0x01)
         g_mem.Write(kGpBase + kGpParticleCount, 3u, 4);
         g_mem.Write(kParticleListAddr + 0x0u, kParticle0Addr, 4);
         g_mem.Write(kParticleListAddr + 0x4u, kParticle1Addr, 4);
@@ -669,12 +763,15 @@ void TestBoosterFlameMatrixInterpolatedAndRestored() {
         g_picture_time = t;
         {
             auto c = MakeCtx(kRaMissionVsync);
-            g_overrides.at(0x0010A8B8u)(c);
+            g_overrides.at(kAddrVsyncSwap)(c);
         }
         CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        CopyMat4(kRenderViewAddr, kViewMatrixAddr);
         {
             auto c = MakeCtx(kRaMissionTerrainBuild);
-            g_overrides.at(0x0012CA78u)(c);
+            c.r[4] = 1ull;
+            c.r[5] = 0ull;
+            g_overrides.at(kAddrTerrainBuild)(c);
         }
         if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
             setup_boosters(cam_tx, ac_x, sx0, sz0, yaw0, sz1, rot2, scale2);
@@ -682,16 +779,13 @@ void TestBoosterFlameMatrixInterpolatedAndRestored() {
         {
             auto c = MakeCtx(kRaMissionSceneRender);
             c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
-            g_overrides.at(0x0012B600u)(c);
+            g_overrides.at(kAddrSceneRender)(c);
         }
     };
 
-    // Step 1: booster0 active at x=10 (scale x=1, z=4), booster1 off (scale 0) at x=10, particle2 rot=3.0 rad.
     setup_boosters(0.0f, 0.0f, 1.0f, 4.0f, 0.0f, 0.0f, 3.0f, 1.0f);
     run_step(true, 1.0f, -10.0f, 10.0f, 1.0f, 4.0f, 0.0f, 0.0f, 3.0f, 1.0f);
 
-    // Step 2 (t=0.25): AC moves to x=12, booster0 scales to (2, 8) and turns 0.4 rad,
-    // booster1 ignites from 0 -> 4, particle2 wraps from +3.0 -> -3.0 (+0.283 rad across pi).
     run_step(true, 0.25f, -12.0f, 12.0f, 2.0f, 8.0f, 0.4f, 4.0f, -3.0f, 5.0f);
     CheckNear(g_booster0_tx_at_render, 10.5f, 1e-3f, "step 2 booster0 translation interpolated (t=0.25)");
     CheckNear(g_booster0_sx_at_render, 1.25f, 1e-3f, "step 2 booster0 X scale interpolated (t=0.25)");
@@ -701,12 +795,10 @@ void TestBoosterFlameMatrixInterpolatedAndRestored() {
     CheckNear(g_part2_scale_x_at_render, 2.0f, 1e-3f, "step 2 particle2 scale interpolated (t=0.25)");
     Check(g_part2_rot_x_at_render > 3.0f && g_part2_rot_x_at_render < 3.15f,
           "step 2 particle2 angle wraps shortest path across pi");
-    // Canonical RAM must be restored right after SceneRender.
     CheckNear(ReadFloat(kBoosterMat0Addr + 0x30u), 12.0f, 1e-3f, "step 2 restores canonical booster0 tx");
     CheckNear(RowLen3(kBoosterMat0Addr, 2), 8.0f, 1e-3f, "step 2 restores canonical booster0 sz");
     CheckNear(ReadFloat(kParticle2Addr + 0xA0u), 5.0f, 1e-3f, "step 2 restores canonical particle2 scale");
 
-    // Frame 3 (non-step, t=0.75): smoothly continues to 75% between step 1 and step 2.
     run_step(false, 0.75f, -999.0f, 999.0f, 99.0f, 99.0f, 0.0f, 99.0f, 0.0f, 99.0f);
     CheckNear(g_booster0_tx_at_render, 11.5f, 1e-3f, "non-step booster0 translation interpolated (t=0.75)");
     CheckNear(g_booster0_sx_at_render, 1.75f, 1e-3f, "non-step booster0 X scale interpolated (t=0.75)");
@@ -717,18 +809,16 @@ void TestBoosterFlameMatrixInterpolatedAndRestored() {
 
     g_enable_booster_probe = false;
     g_mem.Write(kGpBase + kGpParticleCount, 0u, 4);
-    auto leave_ctx = MakeCtx(0x00101234u);
-    g_overrides.at(0x0010A8B8u)(leave_ctx);
+    LeaveMission();
 }
 
-void TestLockOnBoxAndReticleSmoothAtHighFps() {
+void TestLockOnBoxAndReticleSmoothAcrossAllThreeModes() {
     g_enable_booster_probe = false;
-    g_enable_lockon_probe = true;
     g_lock_reticle_draw_calls = 0;
 
-    // Viewport-like projection: sx = (x + 2048) * 16, sy = (y + 2048) * 16, sz = (z + 100) * 16, w = 1.
     auto setup_lockon_step = [](float cam_tx, float ac_x, float pitch, float yaw, float aim_yaw, float target_x,
                                 bool init_smooth) {
+        g_mem.Write(kGameModeAddr, 0u, 1);
         WriteIdentityMat4(kProjMatrixAddr, 2048.0f, 2048.0f, 100.0f);
         WriteIdentityMat4(kViewMatrixAddr, cam_tx, 0.0f, 0.0f);
         WriteIdentityMat4(kInvViewRotAddr, 0.0f, 0.0f, 0.0f);
@@ -749,253 +839,191 @@ void TestLockOnBoxAndReticleSmoothAtHighFps() {
         WriteVec3(kAcArrayBase + 0x120u, ac_x, 2.0f, 0.0f);
 
         const u32 slot0 = kAcArrayBase + 0x130u;
-        g_mem.Write(slot0 + 0x00u, 0x00324D80u, 4);  // active target pointer
-        g_mem.Write(slot0 + 0x0Eu, 0x000Eu, 2);      // visible lock flags
+        g_mem.Write(slot0 + 0x00u, 0x00324D80u, 4);
+        g_mem.Write(slot0 + 0x0Eu, 0x000Eu, 2);
         WriteVec3(slot0 + 0x30u, target_x, 0.0f, 0.0f);
         WriteFloat(slot0 + 0x3Cu, 1.0f);
         WriteFloat(slot0 + 0x40u, 0.0f);
         WriteFloat(slot0 + 0x44u, 0.0f);
         if (init_smooth) {
-            // Fresh lock starts at screen center (0x8000 = 2048 * 16).
             g_mem.Write(slot0 + 0x70u, 0x8000u, 4);
             g_mem.Write(slot0 + 0x74u, 0x8000u, 4);
         }
     };
 
     auto run_lock_frame = [&](bool step, float t, float cam_tx, float ac_x, float pitch, float yaw, float aim_yaw,
-                              float target_x, bool init_smooth) {
+                              float target_x, bool init_smooth, int reticle_mode) {
+        g_lock_reticle_mode = reticle_mode;
         g_high_fps_active = true;
         g_next_steps = step ? 1 : 0;
         g_picture_time = t;
         {
             auto c = MakeCtx(kRaMissionVsync);
-            g_overrides.at(0x0010A8B8u)(c);
+            g_overrides.at(kAddrVsyncSwap)(c);
         }
         CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        CopyMat4(kRenderViewAddr, kViewMatrixAddr);
         {
             auto c = MakeCtx(kRaMissionTerrainBuild);
-            g_overrides.at(0x0012CA78u)(c);
+            c.r[4] = 1ull;
+            c.r[5] = 0ull;
+            g_overrides.at(kAddrTerrainBuild)(c);
         }
         if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
             setup_lockon_step(cam_tx, ac_x, pitch, yaw, aim_yaw, target_x, init_smooth);
         }
+        // SceneRender runs first and restores canonical RAM before Event VM / StageHook.
         {
             auto c = MakeCtx(kRaMissionSceneRender);
             c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
-            g_overrides.at(0x0012B600u)(c);
+            g_overrides.at(kAddrSceneRender)(c);
+        }
+        // Post-SceneRender FCS/lock-on call (0x0010889C -> F_00163128) MUST re-place interpolated
+        // camera/AC/slots and advance lock reticle smoothing on step frames!
+        {
+            auto c = MakeCtx(kRaMissionFcsRender);
+            c.r[4] = 0ull;  // player 0
+            g_overrides.at(kAddrFcsRender)(c);
         }
     };
 
     const u32 slot0 = kAcArrayBase + 0x130u;
 
-    // Step 1 (first lock): target at world x=80 -> canonical screen X = (2048 + 80) * 16 = 0x8500.
-    // Starting from 0x8000, canonical 60 Hz step moves 1/4 of 0x500 = +0x140 -> 0x8140.
+    // Step 1 (mode 0, F_00163618): canonical screen X = 0x8500 -> smoothed 0x8140.
     setup_lockon_step(0.0f, 10.0f, 0.2f, 3.0f, 3.0f, 80.0f, true);
-    run_lock_frame(true, 1.0f, 0.0f, 10.0f, 0.2f, 3.0f, 3.0f, 80.0f, true);
-    Check(g_freeze_at_lock_reticle_draw == 1u, "step 1 holds freeze=1 inside F_00159080");
+    run_lock_frame(true, 1.0f, 0.0f, 10.0f, 0.2f, 3.0f, 3.0f, 80.0f, true, 0);
+    Check(g_freeze_at_lock_reticle_draw == 1u, "step 1 holds freeze=1 inside F_00163618");
     Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8140, "step 1 advances canonical slot+0x70 to 0x8140");
-    Check(g_lock_reticle_drawn_x == 0x8140, "step 1 draws reticle at canonical 0x8140 (t=1.0)");
+    Check(g_lock_reticle_drawn_x == 0x8140, "step 1 draws mode-0 reticle at canonical 0x8140 (t=1.0)");
 
-    // Step 2 (t=0.25): AC moves 10 -> 12, pitch 0.2 -> 0.6, yaw wraps +3.0 -> -3.0 (+0.283 rad across pi),
-    // target moves x=80 -> x=84 -> canonical screen X = 0x8540.
-    // Canonical 60 Hz smooth: 0x8140 + ((0x8540 - 0x8140) >> 2) = 0x8140 + 0x100 = 0x8240!
-    // At t=0.25, drawn X should be lerp(0x8140, 0x8240, 0.25) = 0x8180!
-    run_lock_frame(true, 0.25f, -2.0f, 12.0f, 0.6f, -3.0f, -3.0f, 86.0f, false);
-    CheckNear(g_ac_struct_pos_x_at_render, 10.5f, 1e-3f, "step 2 interpolates AC pos+0x50 for FCS box (t=0.25)");
-    CheckNear(g_ac_pitch_at_render, 0.3f, 1e-3f, "step 2 interpolates AC pitch+0x30 for FCS box (t=0.25)");
-    Check(g_ac_yaw_at_render > 3.0f && g_ac_yaw_at_render < 3.15f,
-          "step 2 interpolates AC yaw+0x64 across pi seam for FCS box");
-    Check(g_fcs_aim_yaw_at_render > 3.0f && g_fcs_aim_yaw_at_render < 3.15f,
+    // Step 2 (mode 1, F_00164098, t=0.25): canonical screen X = 0x8540 -> smoothed 0x8240; lerp(0x8140, 0x8240, 0.25) = 0x8180.
+    run_lock_frame(true, 0.25f, -2.0f, 12.0f, 0.6f, -3.0f, -3.0f, 86.0f, false, 1);
+    CheckNear(g_ac_struct_pos_x_at_fcs, 10.5f, 1e-3f, "step 2 interpolates AC pos+0x50 for post-SceneRender FCS box");
+    CheckNear(g_ac_pitch_at_fcs, 0.3f, 1e-3f, "step 2 interpolates AC pitch+0x30 for FCS box");
+    Check(g_ac_yaw_at_fcs > 3.0f && g_ac_yaw_at_fcs < 3.15f, "step 2 interpolates AC yaw+0x64 across pi seam");
+    Check(g_fcs_aim_yaw_at_fcs > 3.0f && g_fcs_aim_yaw_at_fcs < 3.15f,
           "step 2 interpolates FCS aim yaw+0x108 across pi seam");
-    CheckNear(g_slot0_pos_x_at_render, 81.5f, 1e-3f, "step 2 interpolates lock slot+0x30 target pos (t=0.25)");
-    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240,
-          "step 2 advances canonical slot+0x70 on canonical projection (0x8240)");
-    Check(g_lock_reticle_drawn_x == 0x8180, "step 2 draws reticle smoothly at 0x8180 (t=0.25)");
-    // Canonical AC & lock slot fields restored after SceneRender.
-    CheckNear(ReadFloat(kAcArrayBase + 0x50u), 12.0f, 1e-3f, "step 2 restores canonical AC pos+0x50");
-    CheckNear(ReadFloat(kAcArrayBase + 0x64u), -3.0f, 1e-3f, "step 2 restores canonical AC yaw+0x64");
-    CheckNear(ReadFloat(slot0 + 0x30u), 86.0f, 1e-3f, "step 2 restores canonical slot0 pos+0x30");
+    CheckNear(g_slot0_pos_x_at_fcs, 81.5f, 1e-3f, "step 2 interpolates lock slot+0x30 target pos (t=0.25)");
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "step 2 advances canonical slot+0x70 to 0x8240");
+    Check(g_lock_reticle_drawn_x == 0x8180, "step 2 draws mode-1 reticle smoothly at 0x8180 (t=0.25)");
+    CheckNear(ReadFloat(kAcArrayBase + 0x50u), 12.0f, 1e-3f, "step 2 restores canonical AC pos+0x50 after F_00163128");
+    CheckNear(ReadFloat(slot0 + 0x30u), 86.0f, 1e-3f, "step 2 restores canonical slot0 pos+0x30 after F_00163128");
 
-    // Non-step frame 3 (t=0.50): MUST NOT snap to raw 0x8540 and MUST NOT mutate canonical slot+0x70!
-    // Drawn X should be lerp(0x8140, 0x8240, 0.50) = 0x81C0!
-    run_lock_frame(false, 0.50f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false);
-    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "non-step frame preserves canonical slot+0x70 (0x8240)");
-    Check(g_lock_reticle_drawn_x == 0x81C0, "non-step frame draws reticle smoothly at 0x81C0 (t=0.50), no raw snap");
+    // Non-step frame 3 (mode 2, F_00163298, t=0.50): draws 0x81C0 without mutating canonical 0x8240.
+    run_lock_frame(false, 0.50f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false, 2);
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "non-step preserves canonical slot+0x70");
+    Check(g_lock_reticle_drawn_x == 0x81C0, "non-step draws mode-2 reticle smoothly at 0x81C0 (t=0.50)");
 
-    // Non-step frame 4 (t=0.75): drawn X should be lerp(0x8140, 0x8240, 0.75) = 0x8200!
-    run_lock_frame(false, 0.75f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false);
-    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "second non-step frame preserves canonical slot+0x70");
-    Check(g_lock_reticle_drawn_x == 0x8200, "second non-step frame draws reticle smoothly at 0x8200 (t=0.75)");
+    // Non-step frame 4 (mode 0, t=0.75): draws 0x8200.
+    run_lock_frame(false, 0.75f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false, 0);
+    Check(g_lock_reticle_drawn_x == 0x8200, "non-step draws mode-0 reticle smoothly at 0x8200 (t=0.75)");
     Check(g_lock_reticle_drawn_y == 0x8000, "lock reticle drawn Y stays centered at 0x8000");
     Check(g_lock_reticle_draw_calls == 4, "lock reticle drew once per rendered frame (4 calls)");
-    CheckNear(g_ac_struct_pos_x_at_render, 11.5f, 1e-3f, "non-step interpolates AC pos+0x50 (t=0.75)");
-    CheckNear(g_ac_pitch_at_render, 0.5f, 1e-3f, "non-step interpolates AC pitch+0x30 (t=0.75)");
-    CheckNear(ReadFloat(kAcArrayBase + 0x50u), 12.0f, 1e-3f, "non-step restores canonical AC pos+0x50");
 
-    g_enable_lockon_probe = false;
-    auto leave_ctx = MakeCtx(0x00101234u);
-    g_overrides.at(0x0010A8B8u)(leave_ctx);
+    LeaveMission();
 }
 
-void TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps() {
-    g_enable_booster_probe = false;
-    g_enable_lockon_probe = false;
-    g_overrides[kAddrStage30Weather] = MockStage30Weather;
-    g_overrides[kAddrStage31Weather] = MockStage31Weather;
+void TestWorldMarkersFadeStageDistortAndModeFallback() {
+    g_overrides[kAddrStage72Distort] = MockStage72Distort;
+    g_overrides[kAddrStage74Distort] = MockStage74Distort;
     g_overrides[kAddrStageVramScroll] = MockStageVramScroll;
-
-    // Populate the stage hook table (0x003CA170) as in SLUS_200.14.
     g_mem.Write(kStageHookTableAddr + 6u * 4u, kAddrStageVramScroll, 4);
-    g_mem.Write(kStageHookTableAddr + 30u * 4u, kAddrStage30Weather, 4);
-    g_mem.Write(kStageHookTableAddr + 31u * 4u, kAddrStage31Weather, 4);
-
-    auto run_weather_frame = [&](bool active_high_fps, int steps, float t, u32 stage_id) {
-        g_mem.Write(kGpBase + kGpStageId, stage_id, 4);
-        g_high_fps_active = active_high_fps;
-        g_next_steps = steps;
-        g_picture_time = t;
-        {
-            auto c = MakeCtx(kRaMissionVsync);
-            g_overrides.at(0x0010A8B8u)(c);
-        }
-        CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
-        {
-            auto c = MakeCtx(kRaMissionTerrainBuild);
-            g_overrides.at(0x0012CA78u)(c);
-        }
-        const bool s6 = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u);
-        {
-            auto c = MakeCtx(kRaMissionSceneRender);
-            c.r[4] = s6 ? 1u : 0u;
-            g_overrides.at(0x0012B600u)(c);
-        }
-        // Mirror F_00108338: when $s6 != 0, invoke F_0015B198 (stage hook)
-        // and then increment gp - 0x4E30 at 0x00108BB0.
-        if (s6) {
-            const u32 hook = u32(g_mem.Read(kStageHookTableAddr + stage_id * 4u, 4));
-            if (hook != 0u) {
-                auto c = MakeCtx(0x00108B14u);
-                lifted::Call(c, hook);
-            }
-            const u32 ctr = u32(g_mem.Read(kGpBase + kGpStageFxCounter, 4));
-            g_mem.Write(kGpBase + kGpStageFxCounter, ctr + 1u, 4);
-        }
-    };
+    g_mem.Write(kStageHookTableAddr + 72u * 4u, kAddrStage72Distort, 4);
+    g_mem.Write(kStageHookTableAddr + 74u * 4u, kAddrStage74Distort, 4);
 
     SetupAcAndCamera(0.0f, 0.0f, 0.0f);
-    g_mem.Write(kGpBase + kGpFreezeCounter, 0u, 4);
-    g_mem.Write(kGpBase + kGpStageFxCounter, 100u, 4);
+    RunMissionFrame(true, 1, 1.0f, -10.0f, 10.0f, 20.0f);
+    RunMissionFrame(true, 1, 0.5f, -14.0f, 14.0f, 24.0f);
 
-    // Step 100 (first step, t=1.0) on Stage 31 (snow):
-    // Layer 1: u_off = (100*12)%640 = 560, v_off = (100*6)%224 = 152.
-    // Layer 2: u_off = (100*6)%640 = 600, v_off = (100*3)%224 = 76.
-    g_weather_quads.clear();
-    run_weather_frame(true, 1, 1.0f, 31u);
-    Check(g_weather_quads.size() == 2, "stage 31 step 100 draws both snow layers");
-    if (g_weather_quads.size() == 2) {
-        Check(g_weather_quads[0].x0 == ((0x6C0u - 560u) << 4) && g_weather_quads[0].y0 == ((0x6B0u + 152u) << 4),
-              "step 100 snow layer 1 matches exact integer step 100");
-        Check(g_weather_quads[1].x0 == ((0x6C0u - 600u) << 4) && g_weather_quads[1].y0 == ((0x6B0u + 76u) << 4),
-              "step 100 snow layer 2 matches exact integer step 100");
-    }
-    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 101u, "step 100 advances stage counter to 101");
-
-    // Step 101 (t=0.25): prev=100, curr=101 -> continuous step 100.25!
-    // Layer 1: u_gs = 560*16 + 0.25*12*16 = 8960 + 48 = 9008, v_gs = 152*16 + 24 = 2456.
-    // Layer 2: u_gs = 600*16 + 0.25*6*16 = 9600 + 24 = 9624, v_gs = 76*16 + 12 = 1228.
-    g_weather_quads.clear();
-    run_weather_frame(true, 1, 0.25f, 31u);
-    Check(g_weather_quads.size() == 2, "stage 31 step 101 draws both snow layers");
-    if (g_weather_quads.size() == 2) {
-        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 9008u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 2456u),
-              "step 101 (t=0.25) snow layer 1 scrolls smoothly to 100.25");
-        Check(g_weather_quads[0].x1 - g_weather_quads[0].x0 == (0x500u << 4) &&
-                  g_weather_quads[0].y1 - g_weather_quads[0].y0 == (0x1C0u << 4),
-              "step 101 snow layer 1 preserves 1280x448 quad size");
-        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 9624u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1228u),
-              "step 101 (t=0.25) snow layer 2 scrolls smoothly to 100.25");
-    }
-    // Note: gp - 0x4E30 is now 102 (already incremented after step 101)!
-    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 102u, "step 101 advances stage counter to 102");
-
-    // Non-step frame (t=0.75): MUST still draw both snow layers (no flicker!),
-    // AND interpolate at 100.75 (not jumping ahead to 102!).
-    // Layer 1: u_gs = 560*16 + 0.75*12*16 = 8960 + 144 = 9104, v_gs = 152*16 + 72 = 2504.
-    // Layer 2: u_gs = 600*16 + 0.75*6*16 = 9600 + 72 = 9672, v_gs = 76*16 + 36 = 1252.
-    g_weather_quads.clear();
-    run_weather_frame(true, 0, 0.75f, 31u);
-    Check(g_weather_quads.size() == 2, "stage 31 non-step frame draws both snow layers (no flicker)");
-    if (g_weather_quads.size() == 2) {
-        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 9104u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 2504u),
-              "non-step (t=0.75) snow layer 1 scrolls smoothly to 100.75 without +1 jump");
-        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 9672u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1252u),
-              "non-step (t=0.75) snow layer 2 scrolls smoothly to 100.75 without +1 jump");
-    }
-    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 102u, "non-step frame preserves stage counter at 102");
-
-    // Stage 30 (sandstorm/blizzard) non-step frame (t=0.50): also draws both layers smoothly!
-    // prev=100, curr=101 -> 100.50:
-    // Layer 1: (100*64)%640 = 0, + 0.5*64*16 = 512; (100*2)%224 = 200, + 0.5*2*16 = 3216.
-    // Layer 2: (100*32)%640 = 0, + 0.5*32*16 = 256; (100*1)%224 = 100, + 0.5*1*16 = 1608.
-    g_weather_quads.clear();
-    run_weather_frame(true, 0, 0.50f, 30u);
-    Check(g_weather_quads.size() == 2, "stage 30 non-step frame draws both weather layers");
-    if (g_weather_quads.size() == 2) {
-        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 512u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 3216u),
-              "stage 30 non-step (t=0.50) layer 1 scrolls smoothly");
-        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 256u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1608u),
-              "stage 30 non-step (t=0.50) layer 2 scrolls smoothly");
-    }
-
-    // Non-weather VRAM-scrolling stage (stage 6) MUST NOT run on non-step frames!
-    g_vram_scroll_calls = 0;
-    run_weather_frame(true, 0, 0.50f, 6u);
-    Check(g_vram_scroll_calls == 0, "VRAM-scrolling stage hook stays 60 Hz (skipped on non-step frame)");
-
-    // Genuine freeze frame (set during a step, so freeze counter != 0 entering
-    // the next non-step frame) skips weather overlay just like 60 FPS.
-    run_weather_frame(true, 1, 1.0f, 31u);
-    g_mem.Write(kGpBase + kGpFreezeCounter, 2u, 4);
-    g_weather_quads.clear();
-    run_weather_frame(true, 0, 0.50f, 31u);
-    Check(g_weather_quads.empty(), "genuine freeze-frame skips non-step weather overlay");
-    run_weather_frame(true, 1, 1.0f, 31u);
-    g_mem.Write(kGpBase + kGpFreezeCounter, 0u, 4);
-
-    // Unrelated F_0010C950 caller (e.g. pause screen backdrop) is never rewritten.
-    g_weather_quads.clear();
-    g_mem.Write(kWeatherXyzScratchAddr + 0x00u, 0x6C00u, 4);
-    g_mem.Write(kWeatherXyzScratchAddr + 0x04u, 0x7900u, 4);
-    g_mem.Write(kWeatherXyzScratchAddr + 0x10u, 0x9400u, 4);
-    g_mem.Write(kWeatherXyzScratchAddr + 0x14u, 0x8700u, 4);
+    // 1. World markers (F_00123C10 at 0x00108864) see interpolated camera & AC pos, then restore canonical RAM.
     {
-        auto c = MakeCtx(kRaPauseBackdrop);
-        c.r[5] = kWeatherXyzScratchAddr;
-        g_overrides.at(kAddrWeatherSprite)(c);
+        auto c = MakeCtx(kRaMissionWorldMarkers);
+        g_overrides.at(kAddrWorldMarkers)(c);
     }
-    Check(g_weather_quads.size() == 1 && g_weather_quads[0].x0 == 0x6C00u && g_weather_quads[0].y0 == 0x7900u,
-          "non-weather F_0010C950 caller (pause backdrop) is untouched");
+    CheckNear(g_marker_rvp_tx_seen, -12.0f, 1e-3f, "F_00123C10 sees interpolated RenderViewProj (t=0.5)");
+    CheckNear(g_marker_ac_pos_x_seen, 12.0f, 1e-3f, "F_00123C10 sees interpolated AC pos+0x10 (t=0.5)");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 14.0f, 1e-3f, "F_00123C10 restores canonical AC pos+0x10");
 
-    auto leave_ctx = MakeCtx(0x00101234u);
-    g_overrides.at(0x0010A8B8u)(leave_ctx);
+    // 2. Non-step fade render (F_00130C60 at 0x0010886C) draws quad while preserving fade/exit/replay state.
+    g_mem.Write(kGpBase + kGpStageId, 72u, 4);
+    WriteFloat(kStageDistortAmpAddr + 0u, 6.0f);
+    WriteFloat(kStageDistortAmpAddr + 4u, 3.0f);
+    g_stage72_calls = 0;
+    RunMissionFrame(true, 0, 0.5f, -999.0f, 999.0f, 999.0f);
+    Check(g_stage72_calls == 1, "stage 72 distortion overlay redraws on non-step frame (no flicker)");
+    CheckNear(ReadFloat(kStageDistortAmpAddr + 0u), 6.0f, 1e-3f,
+              "stage 72 non-step redraw preserves 0x0044BC80 amplitude ramp");
+    CheckNear(ReadFloat(kStageDistortAmpAddr + 4u), 3.0f, 1e-3f,
+              "stage 72 non-step redraw preserves 0x0044BC84 amplitude ramp");
+
+    g_mem.Write(kGpBase + kGpStageId, 74u, 4);
+    g_stage74_calls = 0;
+    RunMissionFrame(true, 0, 0.75f, -999.0f, 999.0f, 999.0f);
+    Check(g_stage74_calls == 1, "stage 74 distortion overlay redraws on non-step frame (no flicker)");
+    CheckNear(ReadFloat(kStageDistortAmpAddr + 0u), 6.0f, 1e-3f,
+              "stage 74 non-step redraw preserves 0x0044BC80 amplitude ramp");
+
+    g_mem.Write(kMissionStateAddr + 0u, 2u, 1);  // fade state
+    g_mem.Write(kMissionStateAddr + 1u, 15u, 2); // fade counter
+    g_mem.Write(kMissionStateAddr + 5u, 0u, 1);  // exit flag
+    g_mem.Write(kReplayStateAddr + 0u, 0u, 1);
+    g_mem.Write(kReplayStateAddr + 1u, 0u, 1);
+    g_fade_render_calls = 0;
+    {
+        auto c = MakeCtx(kRaMissionFadeRender);
+        g_overrides.at(kAddrFadeRender)(c);
+    }
+    Check(g_fade_render_calls == 1, "non-step FadeRender still executes F_00130C60 to draw fade quad");
+    Check(g_mem.Read(kMissionStateAddr + 1u, 2) == 15u, "non-step FadeRender preserves fade counter (+0x11E)");
+    Check(g_mem.Read(kMissionStateAddr + 5u, 1) == 0u, "non-step FadeRender preserves mission exit flag (+0x122)");
+    Check(g_mem.Read(kReplayStateAddr + 0u, 1) == 0u && g_mem.Read(kReplayStateAddr + 1u, 1) == 0u,
+          "non-step FadeRender preserves replay flags (+0x133..+0x134)");
+
+    // 3. VRAM-scrolling stage (stage 6) stays 60 Hz (skipped on non-step).
+    g_vram_scroll_calls = 0;
+    g_mem.Write(kGpBase + kGpStageId, 6u, 4);
+    RunMissionFrame(true, 0, 0.5f, -999.0f, 999.0f, 999.0f);
+    Check(g_vram_scroll_calls == 0, "VRAM-scrolling stage hook stays 60 Hz");
+
+    // 4. iLink / co-op modes (game_mode == 1 and 5) leave high-FPS cleanly.
+    g_leave_calls = 0;
+    g_high_fps_active = true;
+    g_mem.Write(kGameModeAddr, 1u, 1);
+    {
+        auto c = MakeCtx(kRaMissionVsync);
+        g_overrides.at(kAddrVsyncSwap)(c);
+    }
+    Check(g_leave_calls == 1 && !g_high_fps_active, "game_mode == 1 (iLink) leaves high FPS");
+
+    // Re-enter mission, then test game_mode == 5 (co-op).
+    g_mem.Write(kGameModeAddr, 0u, 1);
+    RunMissionFrame(true, 1, 1.0f, -10.0f, 10.0f, 20.0f);
+    g_leave_calls = 0;
+    g_high_fps_active = true;
+    g_mem.Write(kGameModeAddr, 5u, 1);
+    {
+        auto c = MakeCtx(kRaMissionVsync);
+        g_overrides.at(kAddrVsyncSwap)(c);
+    }
+    Check(g_leave_calls == 1 && !g_high_fps_active, "game_mode == 5 (co-op) leaves high FPS");
+    g_mem.Write(kGameModeAddr, 0u, 1);
 }
 
 }  // namespace
 
 int main() {
-    ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterHighFpsOverrides();
 
     TestSubtitleDispatchesThroughOverrides();
     TestAcAndPartBonesInterpolatedBeforeVif1Kick();
     TestBoosterFlameMatrixInterpolatedAndRestored();
-    TestLockOnBoxAndReticleSmoothAtHighFps();
-    TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps();
+    TestLockOnBoxAndReticleSmoothAcrossAllThreeModes();
+    TestWorldMarkersFadeStageDistortAndModeFallback();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);
         return 1;
     }
-    std::printf("All high_fps tests passed.\n");
+    std::printf("All AC2:AA high_fps tests passed.\n");
     return 0;
 }

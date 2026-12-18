@@ -64,7 +64,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `controls.cpp` (mouse look, modern twin-stick, keyboard maps) | Active | Mapped to `SLUS_202.49` (`F_0013E6D8`, `F_001448E8`, `F_00103ED8`, `F_00103830`) with AC2:AA left-stick D-pad stripping and 2P Co-op (`game_mode == 4`) support |
 | `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Active | Mapped to `SLUS_202.49` (`0x002A5868` field kick, `0x002C8E08`–`0x002C9310` `libmpeg`); progressive GPU YUV420 active with shake-free IPU fallback |
 | `widescreen.cpp` | Active | Arbitrary aspect ratio (Hor+ / Vert+ / custom `W:H`), 3D projection, HUD/VS layout, extended/centered menus, and FMV 4:3 pillarboxing mapped to `SLUS_202.49` |
-| `high_fps.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `high_fps.cpp` | Active | 60 / 120 / 144 / Display / Unlocked FPS in 1P mission/arena/replay loop (`F_001083B0`) with 60 Hz simulation + interpolated rendering; 60 Hz fallback in menus, Garage, FMVs, 2P VS (`F_001092E8`), and iLink/co-op (`game_mode` 1 or 5) |
 | `hd_fonts.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `cutscene_skip.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `fast_save.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
@@ -121,3 +121,51 @@ Mapped from Phobos (`SLUS_200.14`) to `SLUS_202.49` in `games/ac2aa/port/widescr
   - `TitleLoop` `0x001A9AE8`, `TitleMenu` `0x001A9090`, `SplashBlit` `0x001A73D0` (clips off-screen `y = 224..256` 640×512 padding strip under Vert+), `FmvPlay` `0x002A3A40` (native 4:3 pillarboxing during `.PSS` playback).
   - UV/ST precision & CLAMP fixes (`gp - 0x4B40` HUD packet ptr): `0x0010DB00`, `0x00115A00`, `0x00115C38`, `0x00115D60`, `0x00115FF8`, `0x001A72D0`, `0x001B0488`, `0x00272C38`.
 - **Host narrow/portrait aspect support:** Relaxed `SettingAspect()` in `engine/host/src/window.cpp` from `[1.0, 4.0]` to `[0.5, 5.0]` so narrow/portrait custom `W:H` ratios (e.g., `3:4`, `9:16`) activate Vert+ instead of falling back to `4:3`.
+
+## High FPS (`SLUS_202.49`) address map
+
+Ported in `games/ac2aa/port/high_fps.cpp` (unit tests in `games/ac2aa/port/test_high_fps.cpp`).
+
+### Main loop, VBlank, and idle loops
+- **1P mission / arena / replay loop:** `F_001083B0` (2P split-screen uses `F_001092E8`, which stays at 60 Hz automatically).
+- **VBlank swap:** `F_0010AE08` (called at `ra = 0x00108480` inside `F_001083B0`).
+- **`sceGsSyncV` & INTC poll idle loops:** `F_002BACF8` polls `INTC_STAT` bit 2 in `F_002BC6E0` (`0x002BC6F0`) and `F_002BC720` (`0x002BC748`).
+- **Step gating:** `gp - 0x5864` (`0xFFFFA79C`, freeze counter). Holding it at `1` sets `game_state + 0x13C = 0` (`step_flag`, new in AC2:AA replacing AC2's `$s6`) and skips all physics, AI, projectiles, particles, collision, Event VM (`F_001BAD98`), and stage hooks (`F_00168360`).
+
+### Game state & camera matrices
+- **Game state (`0x002FD2F0`):**
+  - `+0x11D..+0x123`: fade state machine & mission exit flag (advanced by `F_00130C60` at `ra = 0x0010886C`, preserved on non-step pictures)
+  - `+0x12C`: `frame_counter` (u32, restored on non-step pictures)
+  - `+0x132`: `game_mode` (`1` and `5` are iLink/co-op lockstep modes -> forced to 60 Hz)
+  - `+0x133..+0x134`: replay transition flags (preserved across `F_00130C60` on non-step pictures)
+  - `+0x135`: `msg_hide_flag` (`0x002FD425`)
+  - `+0x13C`: `step_flag` (s8)
+  - `+0x140`: active camera/player index passed as `a1` to `F_00134170`
+- **Camera matrices:**
+  - `0x002FBF80`: `Proj`
+  - `0x002FC100`: `RenderView` (copied from `0x002FC180` and uploaded to VU1 mem `0x01C` alongside `RenderViewProj` via `gp - 0x57F8` at `ra = 0x001084DC`)
+  - `0x002FC180`: `View`
+  - `0x002FC200`: `InvViewRot`
+  - `0x002FC380`: `ViewProj`
+  - `0x002FC500`: `RenderViewProj`
+
+### Entities, bones, particles, HUD, and messages
+- **AC structs:** `0x00306F40`, stride `0x3CA0` (up to 4 ACs, changed from AC2's `0x38E0` / 2 ACs). Offsets `+0x10` (HUD flags), `+0x30` (pitch), `+0x50` (pos), `+0x64` (yaw), `+0x108/+0x10C/+0x110/+0x114/+0x120` (FCS aim/base/origin), `+0x130` (12 lock slots, stride `0x80`: `+0x00` target, `+0x0E` flags, `+0x30` world pos, `+0x40/+0x44` angles, `+0x70/+0x74` smoothed GS screen X/Y).
+- **AC object table:** `0x0031B380` (stride `0x180`, bone stride `0x100`).
+- **AC part tables:** `0x00332580` (24 entries: 6 part tables × 4 ACs, stride `0x180`).
+- **Map object arrays:** `map_hdr = *(gp - 0x56D8)`: scene objects `*(gp - 0x57AC)` (count `*(map_hdr + 0)`), prop objects `*(gp - 0x57A8)` (count `*(map_hdr + 2)`, new third array in AC2:AA), enemy objects `*(gp - 0x57A4)` (count `*(map_hdr + 4)`).
+- **Particles & booster flames:** pointer list at `0x0043D500` (count `gp - 0x5654`, built by `F_0018E868`, consumed by `F_00113260`), pool `0x00342900..0x00372900` (512 × `0x180`; `+0x0C` flags `0x80`/`0x40` -> `*(+0x20)` world/parent matrix, `+0x60/+0x80/+0x90/+0xA0` TRS).
+- **HUD & message box:** HUD slots `0x0043E820` (`34 * 0x40` bytes, `F_00116628` at `ra = 0x001088DC`); message box `0x00459E00` (`+0xF8` state, `+0xFC` counter), show flag `0x0031A993`, `F_001A16D0` (`ra = 0x00108920`) -> `F_001A0BF0` (`ra = 0x001A1794`/`0x001A1874`/`0x001A18D0`) & `F_001A08C0` (`ra = 0x001A1888`).
+- **Stage hook table:** `0x0044B8C0` (200 entries, indexed by `gp - 0x589C`, dispatched by `F_00168360` at `ra = 0x00108850`). Fullscreen distortion stages 72 (`F_0016A0A0`) and 74 (`F_0016A428`) redraw on non-step frames while preserving their 8-byte decay ramp at `0x0044BC80`.
+
+### Mission-loop call sites & AC2:AA pipeline differences
+- Deferred until `HighFpsOnSceneRender` (after collision finishes on canonical RAM and `PlaceSceneBetween(t)` runs):
+  - `F_00133E30` (`ra = 0x00108504`): object Z-sort into `gp - 0x5780/-0x5784/-0x5788`
+  - `F_0010EEC0(gp - 0x57F8)` (`ra = 0x001084DC`): VU1 camera upload (`0x002FC500` & `0x002FC100`)
+  - `F_00134170(a0, a1)` (`ra = 0x001084E8`) + `F_0010EEC0(gp - 0x57F0)`: bone copy + primary 3D VIF1 chain
+- `F_00130BD8` (`ra = 0x00108820`, `SceneRender`): runs with `a0 = 1` on non-step frames (when not genuinely frozen), then restores canonical RAM before Event VM (`F_001BAD98`) and stage hooks (`F_00168360`).
+- Post-`SceneRender` 3D overlays (moved out of `SceneRender` in AC2:AA):
+  - `F_00123C10` (`ra = 0x00108864`, world markers/flares): re-places interpolated scene around call and restores immediately after.
+  - `F_00130C60` (`ra = 0x0010886C`, fade state machine): split out from `SceneRender`; preserves `0x002FD2F0 + 0x11D..0x123` and `+0x133..0x134` on non-step frames.
+  - `F_00163128` (`ra = 0x0010889C`, FCS box `F_00164C80`, aim diamond `F_00164AC8`, and 3 lock-on reticle modes `F_00163618` / `F_00164098` / `F_00163298` calling `F_00125D60` at `0x00163688` / `0x00164110` / `0x00163340`): re-places interpolated scene around call, advances canonical reticle smoothing once per 60 Hz step, injects interpolated screen coords into `F_00125D60`, and restores immediately after.
+- Non-step skips inside `F_001083B0`: `F_002AC610` (`ra = 0x00108530`), `F_00102BD0` (`ra = 0x00108538`), `F_001089F8` (`ra = 0x00108638`), `F_0019EAA0` (`ra = 0x001087E4`), `F_0019F2A0` (`ra = 0x001087EC`).

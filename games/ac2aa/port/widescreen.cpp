@@ -72,8 +72,8 @@ extern void F_001C73C0(lifted::Context& c);
 extern void F_001BE1B8(lifted::Context& c);
 
 #ifndef DEIMOS_ENABLE_AC2_HOOKS
-// VSync swap functions (called when cutscene_skip.cpp is not enabled to drive WidescreenOnFrame).
-extern void F_0010AE08(lifted::Context& c);
+// Alt VSync swap (main VSync 0x0010AE08 is owned by high_fps.cpp, which calls
+// WidescreenOnFrame() before HighFpsOnVsyncSwap).
 extern void F_0010AD90(lifted::Context& c);
 #endif
 
@@ -196,7 +196,6 @@ constexpr u32 kEnvProjMatrix = 0x01C1B4B0u;
 constexpr u32 kMenuProjMatrix = 0x0045FFB0u;
 
 #ifndef DEIMOS_ENABLE_AC2_HOOKS
-constexpr u32 kAddrVsyncSwap = 0x0010AE08u;
 constexpr u32 kAddrVsyncSwapAlt = 0x0010AD90u;
 #endif
 
@@ -1174,11 +1173,6 @@ void OpCameraFovOverride(lifted::Context& c) {
 }
 
 #ifndef DEIMOS_ENABLE_AC2_HOOKS
-void VsyncSwapWidescreenOverride(lifted::Context& c) {
-    WidescreenOnFrame();
-    F_0010AE08(c);
-}
-
 void VsyncSwapAltWidescreenOverride(lifted::Context& c) {
     WidescreenOnFrame();
     F_0010AD90(c);
@@ -1283,7 +1277,7 @@ void LockReticleMain0Override(lifted::Context& c) {
     DrawScope next;
     next.mode = DrawMode::kLockReticle3D;
     ScopedDraw guard(next);
-    if (HighFpsOnLockReticleMain(c)) return;
+    if (HighFpsOnLockReticleFunc(c, F_00163618)) return;
     F_00163618(c);
 }
 
@@ -1291,6 +1285,7 @@ void LockReticleMain1Override(lifted::Context& c) {
     DrawScope next;
     next.mode = DrawMode::kLockReticle3D;
     ScopedDraw guard(next);
+    if (HighFpsOnLockReticleFunc(c, F_00164098)) return;
     F_00164098(c);
 }
 
@@ -1298,6 +1293,7 @@ void LockReticleMain2Override(lifted::Context& c) {
     DrawScope next;
     next.mode = DrawMode::kLockReticle3D;
     ScopedDraw guard(next);
+    if (HighFpsOnLockReticleFunc(c, F_00163298)) return;
     F_00163298(c);
 }
 
@@ -1874,8 +1870,7 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrOpCameraFov, OpCameraFovOverride, "AC2:AA arbitrary aspect cutscene FOV");
 
 #ifndef DEIMOS_ENABLE_AC2_HOOKS
-    // Drive WidescreenOnFrame() on every VSync swap until cutscene_skip.cpp is ported.
-    ps2host::Override(kAddrVsyncSwap, VsyncSwapWidescreenOverride, "AC2:AA widescreen per-frame sync (main VSync)");
+    // Drive WidescreenOnFrame() on alt VSync (main VSync 0x0010AE08 is driven by high_fps.cpp).
     ps2host::Override(kAddrVsyncSwapAlt, VsyncSwapAltWidescreenOverride, "AC2:AA widescreen per-frame sync (alt VSync)");
 #endif
 
