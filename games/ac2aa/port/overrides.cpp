@@ -153,6 +153,7 @@ void RegisterGameOverrides() {
         ps2host::iop::RunModule("MODHSYN.IRX");
         ps2host::iop::RunModule("SDRDRV.IRX");
         ps2host::iop::RunModule("FSIOPSND.IRX");
+        ps2host::iop::RunModule("FSIOPAPM.IRX");
     } else {
         ac2::sound::RegisterNativeSound();
     }

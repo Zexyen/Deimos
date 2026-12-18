@@ -33,7 +33,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | Module | Status | Notes |
 | --- | --- | --- |
 | `launcher.cpp`, `launcher_sfx.cpp`, `github_updater.cpp`, `settings_panel.cpp` | Active | Guest-address-free native Affogato launcher, updater, and F9 settings UI |
-| `sound/*` (`FSIOPSND`, `MODMIDI`, `MODHSYN`, `SDRDRV`, native mixer) | Active (verify RPCs) | Same 4 IOP modules on disc; set `AC2AA_SOUND_VM=1` to fall back to IOP VM |
+| `sound/*` (`FSIOPSND`, `FSIOPAPM`, `MODMIDI`, `MODHSYN`, `SDRDRV`, native mixer) | Active | Native host drivers for all 5 IOP sound modules (`0x1010`, `0x1234` VAGp ADPCM briefing voices, `0x80000701`); set `AC2AA_SOUND_VM=1` to fall back to IOP VM |
 | `prompts.cpp` | Partial | Host-side controller/keyboard prompt detection active; Key Assign guest RAM & texture hash gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Needs `SLUS_202.49` addresses | Gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `controls.cpp` (mouse look, modern twin-stick, keyboard maps) | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |

@@ -153,7 +153,7 @@ jobs:
           clang++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Werror -pthread \
             -Iengine/host/include -Iengine/runtime/include -Iengine/host/src -Igames/ac2aa/port/sound \
             -Ibuild/host-tests/_deps/steamaudio-src/include \
-            games/ac2aa/port/sound/fs.cpp games/ac2aa/port/sound/ads.cpp games/ac2aa/port/sound/sdr.cpp \
+            games/ac2aa/port/sound/fs.cpp games/ac2aa/port/sound/ads.cpp games/ac2aa/port/sound/apm.cpp games/ac2aa/port/sound/sdr.cpp \
             games/ac2aa/port/sound/syn.cpp games/ac2aa/port/sound/seq.cpp games/ac2aa/port/sound/mixer.cpp \
             games/ac2aa/port/sound/spatial.cpp games/ac2aa/port/sound/test_sound_mixer.cpp \
             build/host-tests/libps2host.a build/host-tests/libps2rt.a \

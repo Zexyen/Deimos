@@ -346,6 +346,9 @@ void RegisterNativeSound() {
     }
     ps2host::RegisterRpcServer(0x00001010, fs::Rpc);
     ps2host::RegisterRpcServer(0x80000701, sdr::Rpc);
+    ps2host::RegisterRpcServer(0x00001234, apm::Rpc);
+    apm::Reset();
+    mixer::SetAuxMixCallback(apm::Mix);
     ps2host::iop::EnableNativeSound(true);
     fs::Init();
 }

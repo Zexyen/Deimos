@@ -87,6 +87,7 @@ set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/fs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/ads.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/sound/apm.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/sdr.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/syn.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/seq.cpp

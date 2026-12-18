@@ -649,6 +649,10 @@ public:
         cores_[core & 1u].stream.half_handler = std::move(fn);
     }
 
+    void SetAuxMixCallback(std::function<void(s32* dry_l, s32* dry_r, u32 frames)> fn) {
+        aux_mix_ = std::move(fn);
+    }
+
     u32 StartStream(u32 core, u32 mode, u32 iop_address, u32 size) {
         Core& c = cores_[core & 1u];
         StreamChannel& st = c.stream;
@@ -937,6 +941,10 @@ public:
                         c.input_gain += (c.input_gain_target - c.input_gain) / s32(c.input_gain_remaining);
                         --c.input_gain_remaining;
                     }
+                }
+
+                if (core == 1u && aux_mix_) {
+                    aux_mix_(dry_l, dry_r, chunk);
                 }
 
                 // Reverb (24 kHz with 39-tap half-band FIR resampling), bypassed when disabled.
@@ -1559,6 +1567,10 @@ private:
                     }
                 }
 
+                if (core == 1u && aux_mix_) {
+                    aux_mix_(dry_l, dry_r, chunk);
+                }
+
                 ReverbEngine& rv = c.reverb;
                 if (rv.enabled && !no_reverb && rv.size) {
                     const s32 evl = FixedVolume(rv.evoll), evr = FixedVolume(rv.evolr);
@@ -1655,6 +1667,7 @@ private:
     }
 
     Core cores_[2];
+    std::function<void(s32*, s32*, u32)> aux_mix_;
     std::vector<u8> raw_banks_;
     u32 uploaded_end_ = 0;
     std::unordered_map<u32, std::shared_ptr<DecodedSample>> sample_cache_;
@@ -1947,6 +1960,10 @@ void SetStreamHalfHandler(u32 core, std::function<void(u32 core)> fn) {
     } else {
         ps2host::iop::SdSetBlockHalfHandler(core, std::move(fn));
     }
+}
+
+void SetAuxMixCallback(std::function<void(s32* dry_l, s32* dry_r, u32 frames)> fn) {
+    M().SetAuxMixCallback(std::move(fn));
 }
 
 u32 StartStream(u32 core, u32 mode, u32 iop_address, u32 size) {

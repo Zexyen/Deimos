@@ -224,6 +224,13 @@ namespace sdr {
 std::vector<u8> Rpc(u32 procedure, const std::vector<u8>& data);
 }
 
+/* FSIOPAPM: FromSoftware's ADPCM briefing voice streamer (server 0x00001234). */
+namespace apm {
+void Reset();
+void Mix(s32* dry_l, s32* dry_r, u32 frames);
+std::vector<u8> Rpc(u32 procedure, const std::vector<u8>& data);
+}  // namespace apm
+
 /* Called from RegisterGameOverrides: both servers registered, native sound
    on, fs::Init. */
 void RegisterNativeSound();

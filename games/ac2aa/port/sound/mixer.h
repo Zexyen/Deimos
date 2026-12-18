@@ -77,6 +77,9 @@ u32  StartStream(u32 core, u32 mode, u32 iop_address, u32 size);
 u32  StopStream(u32 core);
 u32  StreamStatus(u32 core);
 
+/* Auxiliary 48 kHz dry mix hook (used by FSIOPAPM mission briefing ADPCM voices). */
+void SetAuxMixCallback(std::function<void(s32* dry_l, s32* dry_r, u32 frames)> fn);
+
 /* Raw libsd register pass-throughs (FSIOPSND 0xD0/0x100 and SDRDRV 0x8010). */
 void SetRawParam(u32 entry, u32 value);
 void SetRawCoreAttr(u32 entry, u32 value);
