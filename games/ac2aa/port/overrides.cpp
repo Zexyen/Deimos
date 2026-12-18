@@ -69,14 +69,21 @@ void FmvFieldKickOverride(lifted::Context& c) {
 
 }  // namespace
 #else
-// Stubs for settings_panel.cpp while the remaining AC2 guest-address modules
-// (widescreen, hd_fonts) are not yet ported to SLUS_202.49. Remove each block
-// when its module is added back to DEIMOS_PORT_SOURCES in CMakeLists.txt.
+// Stubs for settings_panel.cpp and widescreen.cpp while the remaining AC2
+// guest-address modules (hd_fonts, high_fps) are not yet ported to
+// SLUS_202.49. Remove each block when its module is added back to
+// DEIMOS_PORT_SOURCES in CMakeLists.txt.
 namespace ac2 {
 
-void ApplyHudLayout() {}
 bool HdFontsEnabled() { return ps2host::SettingOn("hd_fonts", true); }
 void SetHdFontsEnabled(bool on) { ps2host::SetSetting("hd_fonts", on ? "on" : "off"); }
+void SyncHdFontsFromSettings() {}
+void HdFontsEnsureMsgBox() {}
+void HdFontsObserveHudTex0(u64) {}
+bool HdFontsNeedsMenuAtlas() { return false; }
+bool HdFontsInDynamicText() { return false; }
+bool HighFpsOnLockReticleMain(lifted::Context&) { return false; }
+void HighFpsOnLockReticleProject(std::uint32_t, std::uint32_t, std::uint32_t) {}
 
 }  // namespace ac2
 #endif
@@ -128,6 +135,7 @@ void RegisterGameOverrides() {
     ps2host::texture_pack::SetUpscaleAvailable(true);
 
     ac2::RegisterControlOverrides();
+    ac2::RegisterWidescreenOverrides();
 
 #ifdef DEIMOS_ENABLE_AC2_HOOKS
     // TODO(deimos): Port each remaining module's SLUS_202.49 addresses and enable one by one.
@@ -136,7 +144,6 @@ void RegisterGameOverrides() {
     ac2::RegisterFastSaveOverrides();
     ac2::RegisterHighFpsOverrides();
     ac2::RegisterSpatialAudioOverrides();
-    ac2::RegisterWidescreenOverrides();
 #endif
 
     ac2::RegisterPromptOverrides();

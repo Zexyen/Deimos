@@ -86,6 +86,7 @@ set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
     ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/fs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/ads.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/apm.cpp
@@ -107,8 +108,7 @@ if(DEIMOS_ENABLE_AC2_HOOKS)
         ${CMAKE_CURRENT_LIST_DIR}/fast_save.cpp
         ${CMAKE_CURRENT_LIST_DIR}/hd_fonts.cpp
         ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp)
+        ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp)
 endif()
 
 ps2_add_port(ac2aa

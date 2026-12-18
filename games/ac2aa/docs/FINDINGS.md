@@ -38,7 +38,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `prompts.cpp` | Active | Host-side controller/keyboard prompt detection, 64×64 button prompt atlas (`54d45c3933f86c95-3501a0753e54416f-00001994`), and `SLUS_202.49` Key Assign RAM patching (`0x004988E8`, `0x004D9C10`–`0x004D9C78`) |
 | `controls.cpp` (mouse look, modern twin-stick, keyboard maps) | Active | Mapped to `SLUS_202.49` (`F_0013E6D8`, `F_001448E8`, `F_00103ED8`, `F_00103830`) with AC2:AA left-stick D-pad stripping and 2P Co-op (`game_mode == 4`) support |
 | `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Needs `SLUS_202.49` addresses | Gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
-| `widescreen.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `widescreen.cpp` | Active | Arbitrary aspect ratio (Hor+ / Vert+ / custom `W:H`), 3D projection, HUD/VS layout, extended/centered menus, and FMV 4:3 pillarboxing mapped to `SLUS_202.49` |
 | `high_fps.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `hd_fonts.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `cutscene_skip.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
@@ -71,3 +71,28 @@ Verified against `SLUS_202.49` disassembly and live headless runs in AC Test and
 - **Game state:** base `0x002FD2F0`. Verified offsets: `+0x11C` `input_locked` (`s8`), `+0x11D` `mission_state` (`u8`; `3`/`4`/`5` = end fade-out / post-battle prompt), `+0x132` `game_mode` (`s8`: `0` = Mission/Test, `1` = i.Link VS, `2` = 1P VS COM, `3` = 2P Splitscreen VS, `4` = 2P Splitscreen Co-op, `5` = i.Link Co-op).
 - **Raw DS2 pad buffer (`F_00102BD0`):** base `0x002EB780`, stride `0x24` per port (`+0x00` status, `+0x01` mode/id `0x73`/`0x79`, `+0x02` active-high buttons, `+0x04..+0x07` sticks `rsx, rsy, lsx, lsy`). Note that AC2:AA's `F_001089F8` and `F_001099C8` synthesize D-pad bits (`0x10`/`0x40`/`0x80`/`0x20`) from the left stick (`pad + 6`/`+ 7`, thresholds `< -64` / `>= +65`) before calling `F_0013E6D8`; `controls.cpp` strips those synthesized D-pad bits in Modern layout so left-stick strafing does not also trigger Classic turning.
 - **Key Assign strings & button prompt atlas:** pointer table `0x004988E8..0x0049891C` -> 14 × 8-byte slots at `0x004D9C78` down to `0x004D9C10`; 64×64 menu button icon atlas uses the same hash as AC2 (`54d45c3933f86c95-3501a0753e54416f-00001994`).
+
+## Arbitrary aspect ratio & widescreen (`SLUS_202.49`)
+
+Mapped from Phobos (`SLUS_200.14`) to `SLUS_202.49` in `games/ac2aa/port/widescreen.cpp` and enabled unconditionally in `games/ac2aa/port/CMakeLists.txt` and `games/ac2aa/port/overrides.cpp`:
+
+- **3D projection & culling:**
+  - `sceVu0ViewScreenMatrix`: `0x002C4D80` (main projection `0x002FBF80`; offscreen shadow `0x002FC000` with `ay = -1.0f` and 64×64 offscreen render target `0x01C1B4B0` with `ay = 1.0f` are left untouched).
+  - `MenuViewScreenMatrix`: `0x001C73C0` (writes `0x0045FFB0`; off-center left preview callers `[0x001DCA18, 0x001DCD48)`, `[0x001F2F70, 0x001F322C)`, `[0x001F36D0, 0x001F3938)`; Shop/Depository preview caller `[0x00253958, 0x00253C3C)`).
+  - Cutscene / event-script FOV opcode: `0x001BE1B8`.
+  - VSync swap hooks (drive `WidescreenOnFrame()` while `cutscene_skip.cpp` is still gated): `0x0010AE08` (main), `0x0010AD90` (alt).
+  - Frustum / culling: `F_001339E0` / `F_00133D18` only Z-sort chunks in view space (`0x002FC180`), while VU1 clips against `ViewProj` (`0x002FC500`), so Hor+/Vert+ projection changes expand the frustum without edge pop-in.
+- **GIF PATH3, PATH2 & menu UI:**
+  - `GifSprSend`: `0x0010AF30`; `MenuGifSend`: `0x00272730` (`gp - 0x4798` buffer index, `gp - 0x4FB0` buffer table); `MenuGifReg`: `0x002724E8`.
+  - Submenu 2D/3D (Emblem, Save/Load, Reports): `SubMenuGifSend` `0x00289638`, `SubMenu3DDraw` `0x00283138`, `SubMenu3DSubmit` `0x00283A60` (`XYOFFSET = (1536, 1984)`).
+  - Menu VIF1 / window / text classification: `MenuFrameStart` `0x00207200`, `MenuVifKick1` `0x0020A3F8`, `MenuVifKick2` `0x0020A2C0`, `MenuWin3Slice` `0x001C9048`, `MenuWinBorder` `0x001CA100`, `MenuWinAlt` `0x001CAA98`, `MenuStringDraw` `0x001CEE68`, `MenuVignette1` `0x0021A8D0`, `MenuVignette2` `0x0021AA98`.
+  - Menu 3D AC detection (Garage / Assembly / Color / VS): `0x001E75E8`, `0x001F87F0`, `0x001FBD00`.
+  - Menu guest RAM state: DMA state `0x00468330` (sprite write pointer at `+0x2D0`, shifted `+0x10` vs AC2), window table `0x01CD1680` (`192` slots, active byte at `ptr + 0x89`), string cursor X `0x01CD19E0`.
+- **In-game HUD, VS HUD, reticles, overlays, title & FMV:**
+  - `HudRender` (`kCtxHud`): `0x00116628`, 34-slot table at `0x0043E820` (stride `0x40`, handlers `0x001173F8`..`0x0011FE58` and `0x0011D060`).
+  - `HudVs` `0x001167F8`, `HudVsShared` `0x00116998`, `HudReplay` `0x00116A08`, 13 VS split-screen slot handlers `0x001211B8`..`0x001237F0`.
+  - `RadarBlips`: `0x001202B0`; `Project3D`: `0x00125D60`; lock-on reticles `0x00163618`, `0x00164098`, `0x00163298` (main), `0x00164AC8` (sub), `0x00165128` (send); 3D FCS box `0x00164C80`.
+  - `MsgRender` `0x001A16D0` (`MsgTextDraw` `0x001A08C0`, `MsgBoxDraw` `0x001A0BF0`); `PauseMain` `0x00103ED8` (`PauseDraw` `0x001045B8`).
+  - `TitleLoop` `0x001A9AE8`, `TitleMenu` `0x001A9090`, `SplashBlit` `0x001A73D0` (clips off-screen `y = 224..256` 640×512 padding strip under Vert+), `FmvPlay` `0x002A3A40` (native 4:3 pillarboxing during `.PSS` playback).
+  - UV/ST precision & CLAMP fixes (`gp - 0x4B40` HUD packet ptr): `0x0010DB00`, `0x00115A00`, `0x00115C38`, `0x00115D60`, `0x00115FF8`, `0x001A72D0`, `0x001B0488`, `0x00272C38`.
+- **Host narrow/portrait aspect support:** Relaxed `SettingAspect()` in `engine/host/src/window.cpp` from `[1.0, 4.0]` to `[0.5, 5.0]` so narrow/portrait custom `W:H` ratios (e.g., `3:4`, `9:16`) activate Vert+ instead of falling back to `4:3`.
