@@ -131,11 +131,18 @@ void SetControllerFilter(void (*filter)(HostPadState*)) { g_controller_filter = 
 void SetKeyboardMapper(u16 (*mapper)()) { g_keyboard_mapper = mapper; }
 void AddPortOptions(const std::vector<PortOption>&) {}
 
+bool g_high_fps_active = false;
+bool g_high_fps_unlocked = false;
+double g_high_fps_rate = 0.0;
+
 u64 FrameNumber() { return g_frame; }
 bool WindowFocused() { return g_focused; }
 bool KeysScripted() { return false; }
 bool HostKeyDown(int vk) { return g_keys_down.count(vk) != 0; }
 bool PcMenuOpen() { return g_pc_menu_open; }
+bool HighFpsActive() { return g_high_fps_active; }
+bool HighFpsUnlocked() { return g_high_fps_unlocked; }
+double HighFpsRate() { return g_high_fps_unlocked ? -1.0 : g_high_fps_rate; }
 
 bool TakeHostMouse(HostMouseState* state) {
     if (!state) return false;
@@ -712,6 +719,43 @@ void TestMouseButtonsWheelAndInvertY() {
     EXPECT(std::fabs(normal.dpitch + inverted.dpitch) < 1e-6f);
 }
 
+void TestMouseCapturePersistsAcrossUnlockedNonStepFrames() {
+    ac2::RegisterControlOverrides();
+    g_focused = true;
+    g_pc_menu_open = false;
+    ps2host::SetSetting("mouse_look", "on");
+
+    // Set up controllable Player 0 in mission mode.
+    g_mem.Write(0x002FD2F0u + 0x11Cu, 0u, 1);  // input_locked = 0
+    g_mem.Write(0x002FD2F0u + 0x11Du, 0u, 1);  // mission_state = 0
+    g_mem.Write(0x002FD2F0u + 0x132u, 0u, 1);  // game_mode = 0 (Mission)
+    g_mem.Write(0x00306F40u + 0x04u, 5000u, 4);
+    g_mem.Write(0x002FC800u + 0x00u, 0u, 1);
+
+    ps2host::g_high_fps_active = true;
+    ps2host::g_high_fps_unlocked = true;
+    g_frame = 200;
+
+    lifted::Context c{};
+    c.r[4] = 0;
+    c.r[5] = 0;
+    c.r[31] = 0x00109E08u;  // kRaSingleMain
+    g_overrides.at(0x0013E6D8u)(c);
+    EXPECT(g_mouse_captured);
+
+    // Simulate 8 non-step display blanks (~480 FPS) between 60 Hz steps:
+    // Ac2KeyboardMapper() must keep mouse capture active rather than dropping
+    // capture and resetting warmup every step.
+    for (int i = 1; i <= 8; ++i) {
+        g_frame = 200 + u64(i);
+        g_keyboard_mapper();
+        EXPECT(g_mouse_captured);
+    }
+
+    ps2host::g_high_fps_active = false;
+    ps2host::g_high_fps_unlocked = false;
+}
+
 }  // namespace
 
 int main() {
@@ -723,6 +767,7 @@ int main() {
     TestLimiterReleaseKeyboardBinding();
     TestModernTwinStickAndLeftStickDpadStrip();
     TestMouseButtonsWheelAndInvertY();
+    TestMouseCapturePersistsAcrossUnlockedNonStepFrames();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

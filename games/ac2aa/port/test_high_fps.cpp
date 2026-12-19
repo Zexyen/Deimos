@@ -1009,6 +1009,31 @@ void TestWorldMarkersFadeStageDistortAndModeFallback() {
     g_mem.Write(kGameModeAddr, 0u, 1);
 }
 
+void TestMouseAimOrbitDoesNotFalseCutWhileRealCutSnaps() {
+    SetupAcAndCamera(-10.0f, 10.0f, 20.0f, 30.0f);
+
+    // Establish initial camera at eye_x = 10 (tx = -10).
+    RunMissionFrame(true, 1, 1.0f, -10.0f, 10.0f, 20.0f, 30.0f);
+
+    // Step 2: 8-unit eye move from standstill (typical ~15 deg mouse flick on
+    // AC2:AA's ~28-unit 3rd-person orbit radius). Must interpolate, not cut.
+    RunMissionFrame(true, 1, 0.5f, -18.0f, 10.0f, 20.0f, 30.0f);
+    CheckNear(g_rview_tx_at_vif1_cam, -14.0f, 1e-3f,
+              "8-unit mouse flick from standstill interpolates cleanly without false camera cut");
+
+    // Step 3: immediate 8-unit direction reversal (left-right mouse aim
+    // correction). Must still interpolate cleanly, not freeze at t=1.
+    RunMissionFrame(true, 1, 0.5f, -10.0f, 10.0f, 20.0f, 30.0f);
+    CheckNear(g_rview_tx_at_vif1_cam, -14.0f, 1e-3f,
+              "8-unit mouse aim reversal interpolates cleanly without false camera cut");
+
+    // Step 4: genuine 80-unit camera cut (cutscene / replay camera switch).
+    // Must snap immediately to the new camera (tx = -90) instead of blending.
+    RunMissionFrame(true, 1, 0.25f, -90.0f, 10.0f, 20.0f, 30.0f);
+    CheckNear(g_rview_tx_at_vif1_cam, -90.0f, 1e-3f,
+              "genuine 80-unit camera cut snaps cleanly instead of blending");
+}
+
 }  // namespace
 
 int main() {
@@ -1019,6 +1044,7 @@ int main() {
     TestBoosterFlameMatrixInterpolatedAndRestored();
     TestLockOnBoxAndReticleSmoothAcrossAllThreeModes();
     TestWorldMarkersFadeStageDistortAndModeFallback();
+    TestMouseAimOrbitDoesNotFalseCutWhileRealCutSnaps();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);

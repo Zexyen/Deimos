@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "ps2host/bindings.h"
+#include "ps2host/high_fps.h"
 #include "ps2host/host.h"
 #include "ps2host/hud.h"
 #include "ps2host/memory.h"
@@ -210,14 +211,22 @@ bool TableUsesKey(const ps2host::bindings::Table& table, int vk) {
 
 bool IsLivePlayerCallSite(u32 ra) { return ra == kRaSingleMain || ra == kRaVsMain; }
 
+u64 GameplayStepGraceFrames(u64 base_60hz_frames) {
+    if (!ps2host::HighFpsActive()) return base_60hz_frames;
+    if (ps2host::HighFpsUnlocked()) return std::max<u64>(base_60hz_frames, 32u);
+    const double rate = ps2host::HighFpsRate();
+    const u64 scale = rate > 60.0 ? u64(std::ceil(rate / 60.0)) : 1u;
+    return std::max<u64>(base_60hz_frames, base_60hz_frames * scale + 2u);
+}
+
 bool InMissionNow(u64 frame) {
-    return g_seen_mission && frame >= g_last_mission_frame && (frame - g_last_mission_frame) <= 4u &&
-           !g_in_pause_menu && !g_in_map_screen;
+    return g_seen_mission && frame >= g_last_mission_frame &&
+           (frame - g_last_mission_frame) <= GameplayStepGraceFrames(4u) && !g_in_pause_menu && !g_in_map_screen;
 }
 
 bool InLiveGameplayNow(u64 frame) {
     return g_seen_live_gameplay && frame >= g_last_live_gameplay_frame &&
-           (frame - g_last_live_gameplay_frame) <= 3u && !g_in_pause_menu && !g_in_map_screen;
+           (frame - g_last_live_gameplay_frame) <= GameplayStepGraceFrames(3u) && !g_in_pause_menu && !g_in_map_screen;
 }
 
 void SyncMouseCapture(bool want_capture) {

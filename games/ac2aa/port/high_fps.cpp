@@ -704,9 +704,16 @@ void TakeDownScene(u32 gp) {
             const float trace = Dot3(g_cam_prev.m, g_cam_curr.m) + Dot3(g_cam_prev.m + 4, g_cam_curr.m + 4) +
                                 Dot3(g_cam_prev.m + 8, g_cam_curr.m + 8);
             const float turn = std::acos(std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
-            const bool reversed = step > 3.0f && Dot3(d, g_cam_last_way.v) < 0.0f && g_cam_last_step > 1.0f;
-            const bool jumped = step > kObjectCutDist || (step > 5.0f && step > 3.5f * g_cam_last_step + 1.0f);
-            const bool snapped = turn > 45.0f && turn > 2.5f * g_cam_last_turn + 5.0f;
+            // AC2:AA's 3rd-person camera orbits ~28 world units behind the AC,
+            // so normal mouse flicks (10-15 deg) move the eye 5-8 units/step
+            // and left-right aiming reverses by 3-8 units/step. Keep cut
+            // thresholds well above normal aiming/boosting so real camera cuts
+            // (cutscenes, replay switches, teleports) still snap without
+            // false-triggering interpolation freezes during gameplay.
+            constexpr float kCamCutDist = 60.0f;
+            const bool reversed = step > 20.0f && Dot3(d, g_cam_last_way.v) < 0.0f && g_cam_last_step > 10.0f;
+            const bool jumped = step > kCamCutDist || (step > 25.0f && step > 4.0f * g_cam_last_step + 5.0f);
+            const bool snapped = turn > 60.0f && turn > 3.0f * g_cam_last_turn + 15.0f;
             g_cam_cut = jumped || reversed || snapped;
             g_cam_last_way = {{d[0], d[1], d[2]}};
             g_cam_last_step = step;
