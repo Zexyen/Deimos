@@ -25,7 +25,7 @@ Initial binary and disc inspection for **Deimos** (*Armored Core 2: Another Age*
   - `0x002A5868`: GIF DMA channel 2 kick (`D2_TADR = a0 & 0x0FFFFFFF`, `D2_CHCR = 0x105`)
   - `0x002A5898`: FMV vblank handler (reads `GS_CSR` field bit, kicks even field at `s0 + 0x1AB40` from `0x002A5954` with return `0x002A595C`, and odd field at `s0 + 0x40` from `0x002A5990` with return `0x002A5998`)
   - `0x002A4BC8`: FMV DMA packet builder (1,120 16x16 macroblock transfers = `0x1A400` bytes; odd-field sprite UV0/UV1 sit at `+0x1A4A0` / `+0x1A4C0` with `V = 0x18..0x1C18`)
-  - `0x002A4158` -> `0x002A73A0` -> `0x002C90F0`: FMV teardown terminates decoder threads, removes handlers, and calls `sceMpegDelete`
+  - `0x002A4158` -> `0x002A73A0` -> `0x002C90F0`: FMV teardown terminates decoder threads, removes handlers, and calls `sceMpegDelete` (`0x002A4200` `defaultThread` exits cleanly on teardown; `0x002A7498` `videoDecFlush` returns `1` immediately when `vd+0xA8` is already `VD_STATE_ABORT` `1` or `VD_STATE_END` `3` so fast-disc FMV skips cannot deadlock spinning on a full `viBuf` at `0x002A3DA0..0x002A3DB8`)
 - **Sony SDK 2.1 `libmpeg` (`PsIIlibmpeg 2100`):**
   - `0x002C8E08` `sceMpegInit`
   - `0x002C8EB0` `sceMpegCreate`
@@ -67,7 +67,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `widescreen.cpp` | Active | Arbitrary aspect ratio (Hor+ / Vert+ / custom `W:H`), 3D projection, HUD/VS layout, extended/centered menus, and FMV 4:3 pillarboxing mapped to `SLUS_202.49` |
 | `high_fps.cpp` | Active | 60 / 120 / 144 / Display / Unlocked FPS in 1P mission/arena/replay loop (`F_001083B0`) with 60 Hz simulation + interpolated rendering; 60 Hz fallback in menus, Garage, FMVs, 2P VS (`F_001092E8`), and iLink/co-op (`game_mode` 1 or 5) |
 | `hd_fonts.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
-| `cutscene_skip.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `cutscene_skip.cpp` | Active | Start-to-skip in-game scripted mission cutscenes (`F_001083B0`) mapped to `SLUS_202.49` and composed with `high_fps.cpp` (`F_00130C60` fade progression, `F_001A1508`/`F_001A1680`/`F_001A0248` dialogue/voice stop, `F_001BDA20`/`F_0019F428` BGM fade-out) |
 | `fast_save.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `spatial_audio.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 

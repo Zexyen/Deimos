@@ -41,6 +41,7 @@
  *     native 60 Hz immediately.
  */
 
+#include "cutscene_skip.h"
 #include "high_fps.h"
 #include "widescreen.h"
 
@@ -61,8 +62,6 @@
 #include "ps2rt/lifted.h"
 
 extern void F_00102BD0(lifted::Context& c);
-extern void F_001089F8(lifted::Context& c);
-extern void F_0010AE08(lifted::Context& c);
 extern void F_0010EEC0(lifted::Context& c);
 extern void F_00116628(lifted::Context& c);
 extern void F_00123C10(lifted::Context& c);
@@ -72,10 +71,6 @@ extern void F_00133E30(lifted::Context& c);
 extern void F_00134170(lifted::Context& c);
 extern void F_00163128(lifted::Context& c);
 extern void F_00163618(lifted::Context& c);
-extern void F_0019EAA0(lifted::Context& c);
-extern void F_0019F2A0(lifted::Context& c);
-extern void F_001A16D0(lifted::Context& c);
-extern void F_002AC610(lifted::Context& c);
 extern void F_002BACF8(lifted::Context& c);
 
 namespace ac2 {
@@ -143,22 +138,13 @@ constexpr u32 kGpMapHeaderPtr = 0xFFFFA928u;    // -0x56D8($gp)
 constexpr u32 kGpParticleCount = 0xFFFFA9ACu;   // -0x5654($gp)
 
 // Call sites inside F_001083B0, lock-on reticle functions, and message box draw.
-constexpr u32 kRaMissionVsync = 0x00108480u;
 constexpr u32 kRaMissionVif1Cam = 0x001084DCu;
-constexpr u32 kRaMissionTerrainBuild = 0x001084E8u;
 constexpr u32 kRaMissionDynObjBuild = 0x00108504u;
-constexpr u32 kRaMissionPadUpdate = 0x00108530u;
 constexpr u32 kRaMissionPadEdge = 0x00108538u;
-constexpr u32 kRaMissionPauseCheck = 0x00108638u;
-constexpr u32 kRaMissionSoundTick = 0x001087E4u;
-constexpr u32 kRaMissionBgmPoll = 0x001087ECu;
-constexpr u32 kRaMissionSceneRender = 0x00108820u;
 constexpr u32 kRaMissionStageHook = 0x00108850u;
 constexpr u32 kRaMissionWorldMarkers = 0x00108864u;
 constexpr u32 kRaMissionFadeRender = 0x0010886Cu;
 constexpr u32 kRaMissionFcsRender = 0x0010889Cu;
-constexpr u32 kRaMissionHudRender = 0x001088DCu;
-constexpr u32 kRaMissionMsgRender = 0x00108920u;
 
 constexpr u32 kRaLockReticleProject0 = 0x00163688u;  // inside F_00163618
 constexpr u32 kRaLockReticleProject1 = 0x00164110u;  // inside F_00164098
@@ -171,24 +157,15 @@ constexpr u32 kRaMsgBoxState3 = 0x001A18D0u;
 
 // Guest function addresses.
 constexpr u32 kAddrPadEdge = 0x00102BD0u;
-constexpr u32 kAddrPauseCheck = 0x001089F8u;
-constexpr u32 kAddrVsyncSwap = 0x0010AE08u;
 constexpr u32 kAddrVif1Kick = 0x0010EEC0u;
-constexpr u32 kAddrHudRender = 0x00116628u;
 constexpr u32 kAddrWorldMarkers = 0x00123C10u;
-constexpr u32 kAddrSceneRender = 0x00130BD8u;
 constexpr u32 kAddrFadeRender = 0x00130C60u;
 constexpr u32 kAddrDynObjBuild = 0x00133E30u;
-constexpr u32 kAddrTerrainBuild = 0x00134170u;
 constexpr u32 kAddrFcsRender = 0x00163128u;
 constexpr u32 kAddrStage72Distort = 0x0016A0A0u;
 constexpr u32 kAddrStage74Distort = 0x0016A428u;
-constexpr u32 kAddrSoundTick = 0x0019EAA0u;
-constexpr u32 kAddrBgmPoll = 0x0019F2A0u;
 constexpr u32 kAddrMsgTextDraw = 0x001A08C0u;
 constexpr u32 kAddrMsgBoxDraw = 0x001A0BF0u;
-constexpr u32 kAddrMsgRender = 0x001A16D0u;
-constexpr u32 kAddrPadUpdate = 0x002AC610u;
 constexpr u32 kAddrGsSyncV = 0x002BACF8u;
 
 constexpr u32 kRamMin = 0x00100000u;
@@ -1142,61 +1119,79 @@ void DrawNonStepStageOverlay(lifted::Context& c, u32 gp) {
 }
 
 void Vif1KickOverride(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionVif1Cam && ps2host::HighFpsActive()) {
-        g_has_deferred_vif1_cam = true;
-        return;
+    if (u32(c.r[31]) == kRaMissionVif1Cam) {
+        if (CutsceneSkipActive()) return;
+        if (g_in_mission && ps2host::HighFpsActive()) {
+            g_has_deferred_vif1_cam = true;
+            return;
+        }
     }
     F_0010EEC0(c);
 }
 
 void PadEdgeOverride(lifted::Context& c) {
-    if (g_skip_step && u32(c.r[31]) == kRaMissionPadEdge) return;
+    if ((CutsceneSkipActive() || g_skip_step) && u32(c.r[31]) == kRaMissionPadEdge) return;
     F_00102BD0(c);
 }
 
 void DynObjBuildOverride(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionDynObjBuild && ps2host::HighFpsActive()) {
-        g_has_deferred_dynobj = true;
-        return;
+    if (u32(c.r[31]) == kRaMissionDynObjBuild) {
+        if (CutsceneSkipActive()) return;
+        if (g_in_mission && ps2host::HighFpsActive()) {
+            g_has_deferred_dynobj = true;
+            return;
+        }
     }
     F_00133E30(c);
 }
 
 void WorldMarkersOverride(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionWorldMarkers && ps2host::HighFpsActive()) {
-        PlaceSceneBetween(g_picture_t);
-        F_00123C10(c);
-        PutBackScene();
-        return;
+    if (u32(c.r[31]) == kRaMissionWorldMarkers) {
+        if (CutsceneSkipActive()) return;
+        if (g_in_mission && ps2host::HighFpsActive()) {
+            PlaceSceneBetween(g_picture_t);
+            F_00123C10(c);
+            PutBackScene();
+            return;
+        }
     }
     F_00123C10(c);
 }
 
 void FadeRenderOverride(lifted::Context& c) {
-    if (g_skip_step && u32(c.r[31]) == kRaMissionFadeRender) {
-        // Draw the active fade quad on non-step pictures without advancing the
-        // 60 Hz fade counter, mission exit flag, or replay state flags.
-        ps2host::Memory& mem = ps2host::GuestMemory();
-        u8 saved_fade[7];
-        for (u32 i = 0; i < 7; ++i) saved_fade[i] = u8(mem.Read(kGameStateBase + kMissionStateOffset + i, 1));
-        const u8 saved_r0 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 0u, 1));
-        const u8 saved_r1 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 1u, 1));
-        F_00130C60(c);
-        for (u32 i = 0; i < 7; ++i) mem.Write(kGameStateBase + kMissionStateOffset + i, saved_fade[i], 1);
-        mem.Write(kGameStateBase + kReplayStateOffset + 0u, saved_r0, 1);
-        mem.Write(kGameStateBase + kReplayStateOffset + 1u, saved_r1, 1);
-        return;
+    if (u32(c.r[31]) == kRaMissionFadeRender) {
+        if (CutsceneSkipOnFadeRender(c)) return;
+        if (g_skip_step) {
+            // Draw the active fade quad on non-step pictures without advancing the
+            // 60 Hz fade counter, mission exit flag, or replay state flags.
+            ps2host::Memory& mem = ps2host::GuestMemory();
+            u8 saved_fade[7];
+            for (u32 i = 0; i < 7; ++i) saved_fade[i] = u8(mem.Read(kGameStateBase + kMissionStateOffset + i, 1));
+            const u8 saved_r0 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 0u, 1));
+            const u8 saved_r1 = u8(mem.Read(kGameStateBase + kReplayStateOffset + 1u, 1));
+            F_00130C60(c);
+            for (u32 i = 0; i < 7; ++i) mem.Write(kGameStateBase + kMissionStateOffset + i, saved_fade[i], 1);
+            mem.Write(kGameStateBase + kReplayStateOffset + 0u, saved_r0, 1);
+            mem.Write(kGameStateBase + kReplayStateOffset + 1u, saved_r1, 1);
+            return;
+        }
     }
     F_00130C60(c);
 }
 
 void FcsRenderOverride(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionFcsRender && ps2host::HighFpsActive()) {
-        PlaceSceneBetween(g_picture_t);
-        F_00163128(c);
-        PutBackScene();
-        g_picture_ran_step = false;
-        return;
+    if (u32(c.r[31]) == kRaMissionFcsRender) {
+        if (CutsceneSkipActive()) {
+            g_picture_ran_step = false;
+            return;
+        }
+        if (g_in_mission && ps2host::HighFpsActive()) {
+            PlaceSceneBetween(g_picture_t);
+            F_00163128(c);
+            PutBackScene();
+            g_picture_ran_step = false;
+            return;
+        }
     }
     F_00163128(c);
     if (u32(c.r[31]) == kRaMissionFcsRender) {
@@ -1209,60 +1204,6 @@ void GsSyncVOverride(lifted::Context& c) {
     ps2host::InterruptWait wait;
     F_002BACF8(c);
 }
-
-#ifndef DEIMOS_ENABLE_AC2_HOOKS
-// Standalone mission-loop overrides used while cutscene_skip.cpp is still
-// unported (lock-on reticles 0x00163618/4098/3298 and Project3D 0x00125D60 are
-// owned by widescreen.cpp, which delegates to HighFpsOnLockReticleFunc and
-// HighFpsOnLockReticleProject).
-void VsyncSwapOverride(lifted::Context& c) {
-    const bool in_mission = (u32(c.r[31]) == kRaMissionVsync);
-    HighFpsOnVsyncSwap(c, in_mission, false);
-    WidescreenOnFrame();
-    F_0010AE08(c);
-    HighFpsAfterVsyncSwap(c, in_mission, false);
-}
-
-void TerrainBuildOverride(lifted::Context& c) {
-    if (u32(c.r[31]) == kRaMissionTerrainBuild && HighFpsOnTerrainBuild(c)) return;
-    F_00134170(c);
-}
-
-void PadUpdateOverride(lifted::Context& c) {
-    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionPadUpdate) return;
-    F_002AC610(c);
-}
-
-void PauseCheckOverride(lifted::Context& c) {
-    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionPauseCheck) return;
-    F_001089F8(c);
-}
-
-void SoundTickOverride(lifted::Context& c) {
-    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionSoundTick) return;
-    F_0019EAA0(c);
-}
-
-void BgmPollOverride(lifted::Context& c) {
-    if (HighFpsShouldSkipStep() && u32(c.r[31]) == kRaMissionBgmPoll) return;
-    F_0019F2A0(c);
-}
-
-void SceneRenderOverride(lifted::Context& c) {
-    if (u32(c.r[31]) == kRaMissionSceneRender && HighFpsOnSceneRender(c)) return;
-    F_00130BD8(c);
-}
-
-void HudRenderOverride(lifted::Context& c) {
-    if (u32(c.r[31]) == kRaMissionHudRender && HighFpsOnHudRender(c)) return;
-    F_00116628(c);
-}
-
-void MsgRenderOverride(lifted::Context& c) {
-    if (u32(c.r[31]) == kRaMissionMsgRender && HighFpsOnMsgRender(c)) return;
-    F_001A16D0(c);
-}
-#endif
 
 }  // namespace
 
@@ -1654,21 +1595,6 @@ void RegisterHighFpsOverrides() {
     ps2host::Override(kAddrFcsRender, FcsRenderOverride,
                       "AC2:AA high fps: interpolate FCS box, aim diamond, and lock-on reticles");
     ps2host::Override(kAddrGsSyncV, GsSyncVOverride, "AC2:AA high fps: blank watchdog and idle wait");
-
-#ifndef DEIMOS_ENABLE_AC2_HOOKS
-    ps2host::Override(kAddrVsyncSwap, VsyncSwapOverride, "AC2:AA high fps: mission-loop VBlank pacing");
-    ps2host::Override(kAddrTerrainBuild, TerrainBuildOverride,
-                      "AC2:AA high fps: defer primary 3D VIF1 build until interpolated");
-    ps2host::Override(kAddrPadUpdate, PadUpdateOverride, "AC2:AA high fps: skip pad polling on non-step pictures");
-    ps2host::Override(kAddrPauseCheck, PauseCheckOverride, "AC2:AA high fps: skip pause check on non-step pictures");
-    ps2host::Override(kAddrSoundTick, SoundTickOverride, "AC2:AA high fps: keep SoundTick at 60 Hz");
-    ps2host::Override(kAddrBgmPoll, BgmPollOverride, "AC2:AA high fps: keep BgmPoll at 60 Hz");
-    ps2host::Override(kAddrSceneRender, SceneRenderOverride,
-                      "AC2:AA high fps: snapshot/interpolate scene around SceneRender");
-    ps2host::Override(kAddrHudRender, HudRenderOverride, "AC2:AA high fps: preserve HUD timers on non-step pictures");
-    ps2host::Override(kAddrMsgRender, MsgRenderOverride,
-                      "AC2:AA high fps: preserve message box timer on non-step pictures");
-#endif
 }
 
 }  // namespace ac2

@@ -22,10 +22,12 @@
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
  *       -Iengine/host/include -Iengine/runtime/include \
+ *       games/ac2aa/port/cutscene_skip.cpp \
  *       games/ac2aa/port/high_fps.cpp \
  *       games/ac2aa/port/test_high_fps.cpp -o /tmp/test_high_fps && /tmp/test_high_fps
  */
 
+#include "cutscene_skip.h"
 #include "high_fps.h"
 
 #include <atomic>
@@ -405,6 +407,13 @@ void WidescreenOnFrame() {}
 void F_00102BD0(lifted::Context&) {}
 void F_001089F8(lifted::Context&) {}
 void F_0010AE08(lifted::Context&) {}
+void F_001113F8(lifted::Context&) {}
+void F_0019F428(lifted::Context&) {}
+void F_0019FA40(lifted::Context&) {}
+void F_001A0248(lifted::Context&) {}
+void F_001A1508(lifted::Context&) {}
+void F_001A1680(lifted::Context&) {}
+void F_001BDA20(lifted::Context&) {}
 void F_0010EEC0(lifted::Context& c) {
     const u32 ptr = u32(c.r[4]);
     if (ptr == kVif1CamSentinel) {
@@ -1111,6 +1120,7 @@ void TestF9MenuPausesSimulationAt60AndHighFps() {
 }  // namespace
 
 int main() {
+    ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterHighFpsOverrides();
 
     TestSubtitleDispatchesThroughOverrides();

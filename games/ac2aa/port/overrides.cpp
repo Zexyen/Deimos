@@ -38,7 +38,10 @@
 #include "ps2host/settings.h"
 #include "ps2host/texture_pack.h"
 
+extern void F_002A3E30(lifted::Context& c);
+extern void F_002A4158(lifted::Context& c);
 extern void F_002A5868(lifted::Context& c);
+extern void F_002A7498(lifted::Context& c);
 
 namespace {
 
@@ -52,6 +55,13 @@ namespace {
 constexpr u32 kFmvOddFieldReturn = 0x002A5998u;
 constexpr u32 kFmvOddSpriteUv = 0x1A4A0u;
 constexpr u32 kFieldLine = 16u << 16;
+
+// SLUS_202.49 videoDec state offsets (F_002A73D8 / F_002A73E8 / F_002A7498).
+constexpr u32 kVideoDecStateOffset = 0xA8u;
+constexpr u32 kVideoDecStateAbort = 1u;
+constexpr u32 kVideoDecStateEnd = 3u;
+
+u32 g_fmv_generation = 0;
 
 void FmvFieldKickOverride(lifted::Context& c) {
     if (ps2host::SceMpegNativeActive()) {
@@ -68,6 +78,50 @@ void FmvFieldKickOverride(lifted::Context& c) {
         }
     }
     F_002A5868(c);
+}
+
+/* SLUS_202.49 (AC2: Another Age):
+   F_002A7498 (videoDecFlush) appends the 4-byte MPEG sequence-end code into
+   viBuf (0x00499158) and returns 0 while viBuf has <4 bytes free, which
+   F_002A3BE8 spins on at 0x002A3DA0..0x002A3DB8. When skipping an FMV
+   (VD_STATE_ABORT=1 -> VD_STATE_END=3), videoDecThread (F_002A75B0) stops
+   draining viBuf while fast disc reads in F_002A3BE8 can fill viBuf to <4
+   bytes free before vd->state reaches 3, causing a permanent freeze once
+   videoDecThread exits. When vd->state is already ABORT (1) or END (3),
+   videoDecThread no longer needs the sequence-end code (and the following loop
+   at 0x002A3DC8 still waits for vd->state == 3 before teardown), so return 1. */
+void FmvVideoDecFlushOverride(lifted::Context& c) {
+    const u32 vd = u32(c.r[4]);
+    const u32 state = u32(ps2host::GuestMemory().Read(vd + kVideoDecStateOffset, 4));
+    if (state == kVideoDecStateAbort || state == kVideoDecStateEnd) {
+        c.r[2] = 1ull;
+        return;
+    }
+    F_002A7498(c);
+}
+
+/* SLUS_202.49 (AC2: Another Age):
+   F_002A4200 (defaultThread) spins on RotateThreadReadyQueue(0) until
+   F_002A4158 terminates it with TerminateThread/DeleteThread (which ps2host's
+   EE scheduler does not implement yet). Stop it cleanly on FMV teardown so
+   priority-0 FMV helper threads do not leak into menus and missions. */
+void FmvDefaultThreadOverride(lifted::Context& c) {
+    const u32 gen = g_fmv_generation;
+    while (g_fmv_generation == gen && !ps2host::StopRequested().load()) {
+        lifted::Tick(c, 0x002A4208u);
+        F_002A3E30(c);
+    }
+}
+
+void FmvTeardownOverride(lifted::Context& c) {
+    // Exit defaultThread while its stack is still live, before F_002A4158 frees FMV memory.
+    ++g_fmv_generation;
+    const u64 saved_a0 = c.r[4];
+    const u64 saved_ra = c.r[31];
+    F_002A3E30(c);
+    c.r[4] = saved_a0;
+    c.r[31] = saved_ra;
+    F_002A4158(c);
 }
 
 }  // namespace
@@ -89,9 +143,16 @@ bool HdFontsInDynamicText() { return false; }
 #endif
 
 void RegisterGameOverrides() {
-    // SLUS_202.49 FMV field kick (odd-field UV shake fix + native video fast path)
-    // and Sony SDK 2.1 libmpeg (sceMpeg*) native progressive YUV420 video HLE.
+    // SLUS_202.49 FMV field kick (odd-field UV shake fix + native video fast path),
+    // FMV skip flush deadlock guard / defaultThread teardown, and Sony SDK 2.1
+    // libmpeg (sceMpeg*) native progressive YUV420 video HLE.
     ps2host::Override(0x002A5868u, FmvFieldKickOverride, "AC2:AA FMV: both fields from the same lines (no shake)");
+    ps2host::Override(0x002A7498u, FmvVideoDecFlushOverride,
+                      "AC2:AA FMV: avoid videoDecFlush spin deadlock after skip abort/end");
+    ps2host::Override(0x002A4200u, FmvDefaultThreadOverride,
+                      "AC2:AA FMV: exit defaultThread cleanly on FMV teardown");
+    ps2host::Override(0x002A4158u, FmvTeardownOverride,
+                      "AC2:AA FMV: signal defaultThread exit during teardown");
 
     ps2host::SessionSetting("native_video", "on");
     ps2host::RegisterSceMpegFunction("sceMpegInit", 0x002C8E08u);
@@ -135,13 +196,13 @@ void RegisterGameOverrides() {
 
     ac2::RegisterAc2SaveImportOverrides();
     ac2::RegisterControlOverrides();
+    ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterHighFpsOverrides();
     ac2::RegisterWidescreenOverrides();
 
 #ifdef DEIMOS_ENABLE_AC2_HOOKS
     // TODO(deimos): Port each remaining module's SLUS_202.49 addresses and enable one by one.
     ac2::RegisterHdFontOverrides();
-    ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterFastSaveOverrides();
     ac2::RegisterSpatialAudioOverrides();
 #endif
