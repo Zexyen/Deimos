@@ -560,6 +560,7 @@ struct MenuRect {
 struct MenuFrameState {
     bool has_ac_3d = false;
     bool has_full_footer = false;
+    float full_footer_y0 = 999.0f;
     bool menu_extended = true;
     std::vector<MenuPacketSpan> spans;
     std::vector<MenuRect> modal_rects;
@@ -567,6 +568,7 @@ struct MenuFrameState {
     void Reset() {
         has_ac_3d = false;
         has_full_footer = false;
+        full_footer_y0 = 999.0f;
         spans.clear();
         modal_rects.clear();
     }
@@ -846,17 +848,19 @@ void TransformPrimitiveBatch(const std::vector<VertexRef>& verts,
                         // Top header bar: left title badge vs right button prompts.
                         return (cx_px < 280.0f) ? Anchor::kLeft : Anchor::kRight;
                     }
-                    if (by0 >= 192.0f && g_menu_frame_vif.has_full_footer) {
+                    if (g_menu_frame_vif.has_full_footer && by0 >= g_menu_frame_vif.full_footer_y0) {
                         // Description text inside extended full-width footer bar.
                         return Anchor::kLeft;
                     }
                     if (g_menu_frame_vif.InsideModal(cx_px, cy_px)) {
                         return Anchor::kCentre;
                     }
-                    if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= 194.0f) {
-                        // Split-column Garage / Assembly / Color hangar screens.
+                    const float body_y1_max =
+                        g_menu_frame_vif.has_full_footer ? g_menu_frame_vif.full_footer_y0 : 204.0f;
+                    if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= body_y1_max) {
+                        // Split-column Garage / Assembly / Color / Performance hangar screens.
                         if (bx1 <= 312.0f) return Anchor::kLeft;
-                        if (bx0 >= 312.0f) return Anchor::kRight;
+                        if (bx0 >= 300.0f) return Anchor::kRight;
                         return Anchor::kCentre;
                     }
                     return Anchor::kCentre;
@@ -1772,7 +1776,8 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
         // Full-width bottom footer / description bar.
         sp.kind = MenuSpanKind::kExtendBar;
         g_menu_frame_ee.has_full_footer = true;
-    } else if (y0 >= 188.0f) {
+        g_menu_frame_ee.full_footer_y0 = std::min(g_menu_frame_ee.full_footer_y0, y0);
+    } else if (y0 >= 188.0f && y1 >= 204.0f) {
         // Split bottom footer (e.g. description + Credits boxes): stay centered
         // together with footer text so side-by-side footer boxes never detach.
         sp.kind = MenuSpanKind::kAnchorCentre;
@@ -1795,7 +1800,7 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
         // Left or right body panel: anchors cleanly outward on 3D AC hangar screens.
         sp.kind = MenuSpanKind::kBodyBox;
         if (full_x1 <= 312.0f) sp.body_anchor = Anchor::kLeft;
-        else if (full_x0 >= 312.0f) sp.body_anchor = Anchor::kRight;
+        else if (full_x0 >= 300.0f) sp.body_anchor = Anchor::kRight;
         else sp.body_anchor = Anchor::kCentre;
     }
     g_menu_frame_ee.spans.push_back(sp);
