@@ -128,6 +128,8 @@ extern void F_00115FF8(lifted::Context& c);
 extern void F_001A72D0(lifted::Context& c);
 extern void F_001B0488(lifted::Context& c);
 extern void F_00272C38(lifted::Context& c);
+extern void F_001D4658(lifted::Context& c);
+extern void F_001D46D8(lifted::Context& c);
 
 // 34 HUD slot draw handlers (table at 0x0043E820).
 extern void F_001173F8(lifted::Context& c);
@@ -252,6 +254,8 @@ constexpr u32 kAddrHudGlyph4A98 = 0x00115FF8u;
 constexpr u32 kAddrUiSpriteECE0 = 0x001A72D0u;
 constexpr u32 kAddrUiSpriteA0008 = 0x001B0488u;
 constexpr u32 kAddrMenuHeaderText = 0x00272C38u;
+constexpr u32 kAddrMenuGlyphDecodeFixed = 0x001D4658u;
+constexpr u32 kAddrMenuTextUpdateRa = 0x001D1638u;  // call site inside F_001D15C0
 
 // Context IDs for ps2host::hud keys ("hud.<context>.<object>.<cell>").
 constexpr u32 kCtxHud = 0x00116628u;
@@ -1586,6 +1590,24 @@ void MenuHeaderTextOverride(lifted::Context& c) {
     --g_menu_header_text_depth;
 }
 
+void MenuGlyphDecodeFixedOverride(lifted::Context& c) {
+    // F_001D15C0 updates NUL-terminated menu text objects (table 0x01CD1D00,
+    // including World Map area names at area_entry + 0x1F0) by calling
+    // F_001D4658(src, dst, 0x40), which does not stop on NUL and maps trailing
+    // non-printable bytes to glyph 0 ('!'). On 4:3 the overrun glyphs past the
+    // 32-byte area name land beyond x = 640 and clip off-screen, but widescreen
+    // pulls them onto the right side of the canvas ("!! !! !" on Zearm Desert
+    // in 16:9, "!! !!" on Neo Isaac in 32:9). Route F_001D15C0 to F_001D46D8
+    // (the NUL-terminating twin used by F_001D2640) while keeping 72-byte
+    // part-description callers (0x001DD55C..0x001DDAF4, which use embedded NUL
+    // bytes as word spaces) on F_001D4658.
+    if (u32(c.r[31]) == kAddrMenuTextUpdateRa) {
+        F_001D46D8(c);
+        return;
+    }
+    F_001D4658(c);
+}
+
 // ------------------------------------------------------------------ GIF DMA interceptors
 
 void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void (*orig)(lifted::Context&),
@@ -1937,6 +1959,8 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrHudGlyph4800, HudGlyph4800Override, "AC2:AA HUD: exact 1/256 ST divisor for glyph sprites");
     ps2host::Override(kAddrHudGlyph4A98, HudGlyph4A98Override, "AC2:AA HUD: exact 1/256 ST divisor for scaled HUD sprites");
     ps2host::Override(kAddrMenuHeaderText, MenuHeaderTextOverride, "AC2:AA menu: fix +1 texel UV bleed on header text");
+    ps2host::Override(kAddrMenuGlyphDecodeFixed, MenuGlyphDecodeFixedOverride,
+                      "AC2:AA menu: stop F_001D15C0 text decode at NUL (avoid widescreen '!' overrun)");
 
     // GIF PATH3 and PATH2 hooks.
     ps2host::Override(kAddrGifSprSend, GifSprSendOverride, "AC2:AA widescreen HUD/2D GIF PATH3 rewrite");
