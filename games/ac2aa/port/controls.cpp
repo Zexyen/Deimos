@@ -635,7 +635,7 @@ ps2host::bindings::Table DefaultGameplayKeys() {
     t.physical[kRight] = 'D';         // Strafe Right
     t.physical[kCross] = VK_SPACE;    // Boost / Jump
     t.physical[kL3] = VK_LSHIFT;      // Over Boost
-    t.physical[kR1] = 'X';            // Limiter Release (Look Up + Look Down + Over Boost)
+    t.physical[kR1] = 'X';            // Limiter Release (Strafe Left + Strafe Right + Look Up + Look Down + Over Boost)
     t.physical[kSquare] = 'F';        // Fire Weapon (+ LMB)
     t.physical[kCircle] = 'E';        // Blade / Event (+ RMB)
     t.physical[kTriangle] = 'Q';      // Change Weapon (+ Wheel)
@@ -680,7 +680,7 @@ u16 MapNativeKeyboardGameplay(const ps2host::bindings::Table& play_keys, const A
     if (held(kRight)) out |= a.strafe_right;
     if (held(kCross)) out |= a.boost;
     if (held(kL3)) out |= a.over_boost;
-    if (held(kR1)) out |= u16(a.look_up | a.look_down | a.over_boost);
+    if (held(kR1)) out |= u16(a.strafe_left | a.strafe_right | a.look_up | a.look_down | a.over_boost);
     if (held(kSquare)) out |= a.fire_weapon;
     if (held(kCircle)) out |= a.event_blade;
     if (held(kTriangle)) out |= a.change_weapon;
