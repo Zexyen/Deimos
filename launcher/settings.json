@@ -759,6 +759,14 @@
      ],
      "default": "on",
      "help": "Automatically check GitHub for newer Deimos releases when the launcher opens. You can still check manually in UPDATES."
+    },
+    {
+     "key": "ac2_save_dir",
+     "label": "AC2 save folder",
+     "kind": "path",
+     "default": "",
+     "screen": "setup",
+     "help": "Optional path to an Armored Core 2 (Phobos) memcard or BASLUS-20014 save folder. Empty auto-detects Phobos's default save location."
     }
    ]
   }

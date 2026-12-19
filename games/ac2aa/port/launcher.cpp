@@ -29,6 +29,7 @@
 #include <thread>
 #include <vector>
 
+#include "ac2_save_import.h"
 #include "affogato_ui.h"
 #include "github_updater.h"
 #include "launcher_sfx.h"
@@ -445,6 +446,7 @@ public:
             title_sel_ = 1;  // SORTIE unavailable yet -> focus ASSEMBLY
         }
         RefreshTextureCount(true);
+        RefreshAc2Saves();
 
         if (!managed_by_recomplauncher_ && !std::getenv("PS2HOST_LAUNCHER_DUMP") && !update_cfg_.github.empty() &&
             ps2host::SettingOn("update_check", true)) {
@@ -616,6 +618,7 @@ private:
         if (browsing_) return;
         if (browse_thread_.joinable()) browse_thread_.join();
         browsing_ = true;
+        browse_kind_ = BrowseKind::kDisc;
         {
             std::lock_guard<std::mutex> lock(async_lock_);
             browse_ready_ = false;
@@ -628,6 +631,29 @@ private:
             browse_result_ = picked;
             browse_ready_ = true;
         });
+    }
+
+    void StartBrowseAc2SaveFolder() {
+        if (browsing_) return;
+        if (browse_thread_.joinable()) browse_thread_.join();
+        browsing_ = true;
+        browse_kind_ = BrowseKind::kAc2Save;
+        {
+            std::lock_guard<std::mutex> lock(async_lock_);
+            browse_ready_ = false;
+            browse_result_.clear();
+        }
+        const std::string title = "Choose your Armored Core 2 (Phobos) save or memcard folder";
+        browse_thread_ = std::thread([this, title] {
+            const std::string picked = BrowseForAc2SaveFolder(title);
+            std::lock_guard<std::mutex> lock(async_lock_);
+            browse_result_ = picked;
+            browse_ready_ = true;
+        });
+    }
+
+    void RefreshAc2Saves() {
+        ac2_saves_ = DiscoverAc2SavesFromHost(ctx_->player_dir, ctx_->exe_dir);
     }
 
     void RefreshTextureCount(bool force) {
@@ -785,12 +811,34 @@ private:
             }
         }
         if (got_browse) {
+            const BrowseKind kind = browse_kind_;
             browsing_ = false;
-            if (picked.empty()) {
-                Flash("No file chosen.");
+            browse_kind_ = BrowseKind::kNone;
+            if (kind == BrowseKind::kAc2Save) {
+                if (picked.empty()) {
+                    Flash("No folder chosen.");
+                } else {
+                    std::string resolved;
+                    bool single_folder = false;
+                    if (NormalizeAc2SavePath(picked, &resolved, &single_folder)) {
+                        ps2host::SetSetting("ac2_save_dir", resolved);
+                    } else {
+                        ps2host::SetSetting("ac2_save_dir", picked);
+                    }
+                    RefreshAc2Saves();
+                    if (ac2_saves_.HasAny()) {
+                        Flash("AC2 save folder set: " + FormatAc2SaveSummary(ac2_saves_));
+                    } else {
+                        Flash("No AC2 saves (BASLUS-20014) found in that folder.", true);
+                    }
+                }
             } else {
-                flash_.clear();
-                StartVerifyDisc(picked, /*auto_save=*/true);
+                if (picked.empty()) {
+                    Flash("No file chosen.");
+                } else {
+                    flash_.clear();
+                    StartVerifyDisc(picked, /*auto_save=*/true);
+                }
             }
         }
         if (got_update_check) {
@@ -838,10 +886,12 @@ private:
             if (!Ready() && title_sel_ == 0) title_sel_ = 1;
             else if (Ready() && title_sel_ == 1 && !user_moved_title_) title_sel_ = 0;
         } else if (s == Screen::kSetup) {
-            setup_sel_ = Ready() ? 2 : 0;  // READY FOR SORTIE if verified, else BROWSE
+            RefreshAc2Saves();
+            setup_sel_ = Ready() ? 4 : 0;  // MAIN MENU if verified, else DISC BROWSE
         } else if (s == Screen::kMods) {
             mods_sel_ = 0;
             RefreshTextureCount(true);
+        RefreshAc2Saves();
         } else if (s == Screen::kSettings) {
             settings_.binding = -1;
             settings_.sliding = false;
@@ -926,7 +976,8 @@ private:
         }
 
         if (screen_ == Screen::kSetup) {
-            const int count = Ready() ? 4 : 2;  // 0: BROWSE, 1: CHECK, 2: READY FOR SORTIE, 3: SORTIE
+            // 0: DISC BROWSE, 1: DISC CHECK, 2: AC2 BROWSE, 3: AC2 AUTO, 4: MAIN MENU, 5: SORTIE
+            const int count = Ready() ? 6 : 4;
             setup_sel_ = std::clamp(setup_sel_, 0, count - 1);
             if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
@@ -1168,12 +1219,26 @@ private:
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
                 StartVerifyDisc(disc_.path, /*auto_save=*/true);
             }
-        } else if (idx == 2 && Ready()) {
+        } else if (idx == 2) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+            StartBrowseAc2SaveFolder();
+        } else if (idx == 3) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+            if (!ps2host::Setting("ac2_save_dir", "").empty()) {
+                ps2host::SetSetting("ac2_save_dir", "");
+            }
+            RefreshAc2Saves();
+            if (ac2_saves_.HasAny()) {
+                Flash("AC2 saves detected: " + FormatAc2SaveSummary(ac2_saves_));
+            } else {
+                Flash("Auto-detect refreshed. No Armored Core 2 (Phobos) saves found.");
+            }
+        } else if (idx == 4 && Ready()) {
             ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
             title_sel_ = 0;
             user_moved_title_ = false;
             ShowScreen(Screen::kTitle);
-        } else if (idx == 3 && Ready()) {
+        } else if (idx == 5 && Ready()) {
             TriggerSortie();
         }
     }
@@ -1217,6 +1282,7 @@ private:
                 Flash("Could not open folder: " + dir, true);
             }
             RefreshTextureCount(true);
+        RefreshAc2Saves();
         }
     }
 
@@ -1238,11 +1304,13 @@ private:
     }
 
     static ui::RectF SetupButtonRect(int i) {
-        // 0: BROWSE, 1: CHECK, 2: BACK TO TITLE (READY FOR SORTIE), 3: SORTIE
-        if (i == 0) return {996.0f, 148.0f, 114.0f, 42.0f};
-        if (i == 1) return {1118.0f, 148.0f, 100.0f, 42.0f};
-        if (i == 2) return {866.0f, 542.0f, 204.0f, 42.0f};
-        return {1082.0f, 542.0f, 136.0f, 42.0f};
+        // 0: DISC BROWSE, 1: DISC CHECK, 2: AC2 BROWSE, 3: AC2 AUTO, 4: MAIN MENU, 5: SORTIE
+        if (i == 0) return {996.0f, 138.0f, 114.0f, 38.0f};
+        if (i == 1) return {1118.0f, 138.0f, 100.0f, 38.0f};
+        if (i == 2) return {996.0f, 392.0f, 114.0f, 38.0f};
+        if (i == 3) return {1118.0f, 392.0f, 100.0f, 38.0f};
+        if (i == 4) return {866.0f, 544.0f, 204.0f, 42.0f};
+        return {1082.0f, 544.0f, 136.0f, 42.0f};
     }
 
     static ui::RectF ModsItemRect(int i) {
@@ -1272,7 +1340,11 @@ private:
             *bad = flash_bad_;
             return flash_;
         }
-        if (browsing_) return "Choose your disc image in the file picker...";
+        if (browsing_) {
+            return browse_kind_ == BrowseKind::kAc2Save
+                       ? "Choose your Armored Core 2 (Phobos) save or memcard folder..."
+                       : "Choose your disc image in the file picker...";
+        }
         if (screen_ == Screen::kTitle) return NextStepText(bad);
         if (screen_ == Screen::kSetup) {
             if (disc_.status == DiscStatus::kChecking) return "Checking your disc image...";
@@ -1408,9 +1480,10 @@ private:
             upd_tag = "LATEST";
             upd_col = ui::kOk;
         }
+        const std::string ac2_tag = ac2_saves_.HasAny() ? "AC2 SAVE" : "";
         const MenuItem items[6] = {
             {"01", "SORTIE", "Play the game", !Ready(), "", ui::kMute},
-            {"02", "ASSEMBLY", "Disc image setup", false, "", ui::kMute},
+            {"02", "ASSEMBLY", "Disc image & AC2 saves", false, ac2_tag, ac2_saves_.HasAny() ? ui::kOk : ui::kMute},
             {"03", "PARTS", "Mods and textures", false, parts_tag, parts_active ? ui::kMars : ui::kMute},
             {"04", "SYSTEM", "Display, graphics, controls", false, "", ui::kMute},
             {"05", "UPDATES", "GitHub releases & version", false, upd_tag, upd_col},
@@ -1497,11 +1570,16 @@ private:
             upd_avail ? ("V" + ui::ToUpper(update_result_.release.version) + " AVAIL")
                       : ("V" + ui::ToUpper(ctx_->game_version) + " READY");
         const ui::Rgba build_col = upd_avail ? ui::kAmber : ui::kOk;
+        const std::string ac2_val =
+            ac2_saves_.HasAny()
+                ? (std::to_string(int(ac2_saves_.entries.size())) + " FOUND")
+                : "NONE";
+        const ui::Rgba ac2_col = ac2_saves_.HasAny() ? ui::kOk : ui::kMute;
         const StatRow stats[4] = {
             {"DISC IMAGE", DiscStatusWord(disc_.status), disc_col},
             {"REGION", disc_.region.empty() ? "-" : disc_.region, ui::kWhite},
+            {"AC2 SAVES", ac2_val, ac2_col},
             {"NATIVE BUILD", build_val, build_col},
-            {"RENDERER", "VULKAN", ui::kWhite},
         };
         const int stat_k_px = Px(17);
         const int stat_v_px = Px(13);
@@ -1577,14 +1655,14 @@ private:
         const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
         const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
 
-        ui::DrawHeaderStrip(cv, "ASSEMBLY", "DISC", s);
+        ui::DrawHeaderStrip(cv, "ASSEMBLY", "DISC & SAVES", s);
 
         // Left lead column.
-        cv.DrawRightSlantBox(S(52.0f), S(96.0f), S(138.0f), S(26.0f), S(13.0f), {44, 159, 196, 95}, {44, 159, 196, 70},
+        cv.DrawRightSlantBox(S(52.0f), S(96.0f), S(162.0f), S(26.0f), S(13.0f), {44, 159, 196, 95}, {44, 159, 196, 70},
                              ui::kLine, std::max(1.0f, 1.1f * s));
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "DISC IMAGE", S(64.0f), S(96.0f), S(26.0f),
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "DISC & SAVE DATA", S(64.0f), S(96.0f), S(26.0f),
                               ui::kWhite);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(26), S(2.0f), "SELECT YOUR DISC", S(52.0f), S(134.0f), S(34.0f),
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(26), S(2.0f), "SETUP & IMPORT", S(52.0f), S(134.0f), S(34.0f),
                               ui::kWhite);
         cv.FillRectGradH(I(52), I(178), I(120), B(3), ui::kMars, {255, 106, 47, 0});
 
@@ -1592,40 +1670,50 @@ private:
         ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "Choose the ISO or CHD you dumped from your own PlayStation 2 disc. Nothing is "
                                  "downloaded or sent anywhere.",
-                                 S(52.0f), ly, S(360.0f), S(120.0f), ui::kNoteText);
-        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
-                            "The port reads all game data directly from your disc image. Your choice is saved in "
-                            "pc_settings.ini.",
-                            S(52.0f), ly + S(12.0f), S(360.0f), S(120.0f), ui::kNoteText);
+                                 S(52.0f), ly, S(360.0f), S(105.0f), ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
+                                 "The port reads game data directly from your disc image and saves your choices in "
+                                 "pc_settings.ini.",
+                                 S(52.0f), ly + S(10.0f), S(360.0f), S(100.0f), ui::kNoteText);
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f),
+                            "Armored Core 2 (Phobos) saves are detected automatically, or choose any Phobos or PS2 "
+                            "memcard folder to convert your AC and emblems in-game.",
+                            S(52.0f), ly + S(14.0f), S(360.0f), S(120.0f), ui::kIce);
 
         // Main panel (450, 96, 794, 512).
         cv.DrawChamferPanel(S(450.0f), S(96.0f), S(794.0f), S(512.0f), S(16.0f), ui::kPanelBg, ui::kLine, true, s);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(13), S(2.8f), "DISC IMAGE", S(476.0f), S(118.0f), S(22.0f),
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(13), S(2.8f), "DISC IMAGE", S(476.0f), S(112.0f), S(20.0f),
                               ui::kIce);
         const std::string want = ui::ToUpper(ctx_->game_title) + " / " + ui::ToUpper(ctx_->game_executable);
         const int want_px = Px(12);
         const float ww = ui::MeasureText(ui::kOrbitron700, want_px, S(2.0f), want);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, want_px, S(2.0f), want, S(1218.0f) - ww, S(118.0f), S(22.0f),
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, want_px, S(2.0f), want, S(1218.0f) - ww, S(112.0f), S(20.0f),
                               ui::kMute);
 
-        // Path readout well + BROWSE + CHECK buttons.
-        cv.FillRect(I(476), I(148), I(510), I(42), ui::kWell);
-        cv.StrokeRect(I(476), I(148), I(510), I(42), ui::kLine, B(1));
-        const int path_px = Px(17);
-        const float path_max_w = S(482.0f);
-        std::string shown_path = disc_.path.empty() ? "No disc image selected (.iso, .chd, .cue, .bin)" : disc_.path;
-        if (!disc_.path.empty() && ui::MeasureText(ui::kRajdhani600, path_px, S(0.5f), shown_path) > path_max_w) {
-            // Keep the filename at the end visible (matches index.html scrollLeft = scrollWidth).
-            while (shown_path.size() > 16 &&
-                   ui::MeasureText(ui::kRajdhani600, path_px, S(0.5f), "..." + shown_path) > path_max_w) {
-                shown_path.erase(0, 1);
+        auto format_tail_path = [&](const std::string& raw, const char* placeholder, int px, float max_w) {
+            if (raw.empty()) return std::string(placeholder);
+            std::string shown = raw;
+            if (ui::MeasureText(ui::kRajdhani600, px, S(0.5f), shown) > max_w) {
+                while (shown.size() > 16 &&
+                       ui::MeasureText(ui::kRajdhani600, px, S(0.5f), "..." + shown) > max_w) {
+                    shown.erase(0, 1);
+                }
+                shown = "..." + shown;
             }
-            shown_path = "..." + shown_path;
-        }
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, path_px, S(0.5f), shown_path, S(490.0f), S(148.0f), S(42.0f),
+            return shown;
+        };
+
+        // Path readout well + BROWSE + CHECK buttons.
+        cv.FillRect(I(476), I(138), I(510), I(38), ui::kWell);
+        cv.StrokeRect(I(476), I(138), I(510), I(38), ui::kLine, B(1));
+        const int path_px = Px(16);
+        const float path_max_w = S(482.0f);
+        const std::string shown_path =
+            format_tail_path(disc_.path, "No disc image selected (.iso, .chd, .cue, .bin)", path_px, path_max_w);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, path_px, S(0.5f), shown_path, S(490.0f), S(138.0f), S(38.0f),
                               disc_.path.empty() ? ui::Rgba{85, 120, 138, 255} : ui::kWhite, path_max_w);
 
-        const int btn_px = Px(14);
+        const int btn_px = Px(13);
         auto draw_btn = [&](int idx, const char* label, bool primary) {
             const ui::RectF b = R(SetupButtonRect(idx));
             const bool sel = (setup_sel_ == idx);
@@ -1645,23 +1733,23 @@ private:
 
         // Verification checklist rows.
         enum DotState { kDotWait, kDotRun, kDotDone, kDotFail };
-        const int chk_l_px = Px(18);
-        const int chk_r_px = Px(14);
+        const int chk_l_px = Px(17);
+        const int chk_r_px = Px(13);
         auto draw_check_row = [&](float y, DotState st, const char* label, const std::string& right) {
-            cv.FillRect(I(476), int(std::round(y + S(44.0f))), I(742), B(1), {63, 180, 255, 36});
+            cv.FillRect(I(476), int(std::round(y + S(33.0f))), I(742), B(1), {63, 180, 255, 36});
             const ui::Rgba dot_col = st == kDotDone ? ui::kOk
                                    : st == kDotRun  ? ui::kAmber
                                    : st == kDotFail ? ui::kMars
                                                     : ui::kMute;
-            if (st == kDotWait) cv.StrokeRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col, B(1));
-            else cv.FillRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col);
+            if (st == kDotWait) cv.StrokeRect(I(480), int(std::round(y + S(11.0f))), B(11), B(11), dot_col, B(1));
+            else cv.FillRect(I(480), int(std::round(y + S(11.0f))), B(11), B(11), dot_col);
             const ui::Rgba text_col = st == kDotWait ? ui::WithAlpha(ui::kText, 130) : ui::kText;
             const ui::Rgba right_col = st == kDotFail ? ui::kMars
                                      : st == kDotWait ? ui::WithAlpha(ui::kWhite, 130)
                                                       : ui::kWhite;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, chk_l_px, S(0.8f), label, S(506.0f), y, S(44.0f), text_col);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, chk_l_px, S(0.8f), label, S(504.0f), y, S(33.0f), text_col);
             const float rw = ui::MeasureText(ui::kOrbitron700, chk_r_px, S(0.8f), right);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, chk_r_px, S(0.8f), right, S(1214.0f) - rw, y, S(44.0f),
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, chk_r_px, S(0.8f), right, S(1214.0f) - rw, y, S(33.0f),
                                   right_col);
         };
 
@@ -1680,32 +1768,80 @@ private:
                                                                        : kDotFail;
         const DotState reg_st = disc_.region.empty() ? kDotWait : (boot_ok ? kDotDone : kDotWait);
 
-        float cy = S(208.0f);
+        float cy = S(184.0f);
         draw_check_row(cy, found_st, "Disc image found", size_buf);
-        cy += S(46.0f);
+        cy += S(34.0f);
         draw_check_row(cy, boot_st, "PlayStation 2 boot executable", disc_.boot.empty() ? "-" : disc_.boot);
-        cy += S(46.0f);
+        cy += S(34.0f);
         draw_check_row(cy, reg_st, "Region", disc_.region.empty() ? "-" : disc_.region);
-        cy += S(46.0f);
+        cy += S(34.0f);
         if (!disc_.sha256.empty()) {
             const DotState hash_st = disc_.status == DiscStatus::kVerified ? kDotDone : kDotFail;
             draw_check_row(cy, hash_st, "Executable checksum (SHA-256)", disc_.sha256.substr(0, 12) + "...");
-            cy += S(46.0f);
+            cy += S(34.0f);
         }
         if (!disc_.message.empty()) {
-            ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f), disc_.message, S(480.0f), cy + S(12.0f),
-                                S(734.0f), S(64.0f), disc_.status == DiscStatus::kVerified ? ui::kOk : ui::kNoteText);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(15), S(0.4f), disc_.message, S(480.0f), cy + S(4.0f),
+                                  S(24.0f), disc_.status == DiscStatus::kVerified ? ui::kOk : ui::kNoteText, S(734.0f));
         }
 
+        // AC2 (Phobos) Save Data section.
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(13), S(2.8f), "AC2 SAVE DATA", S(476.0f), S(366.0f), S(20.0f),
+                              ui::kIce);
+        const std::string ac2_hdr_r = "PHOBOS / SLUS-20014";
+        const float ahw = ui::MeasureText(ui::kOrbitron700, want_px, S(2.0f), ac2_hdr_r);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, want_px, S(2.0f), ac2_hdr_r, S(1218.0f) - ahw, S(366.0f), S(20.0f),
+                              ui::kMute);
+
+        cv.FillRect(I(476), I(392), I(510), I(38), ui::kWell);
+        cv.StrokeRect(I(476), I(392), I(510), I(38), ui::kLine, B(1));
+        const std::string ac2_shown_path = format_tail_path(
+            ac2_saves_.source_dir.empty() ? ac2_saves_.configured_path : ac2_saves_.source_dir,
+            "Auto-detect (Phobos default save folder)", path_px, path_max_w);
+        const bool ac2_path_present = !ac2_saves_.source_dir.empty() || !ac2_saves_.configured_path.empty();
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, path_px, S(0.5f), ac2_shown_path, S(490.0f), S(392.0f), S(38.0f),
+                              ac2_path_present ? ui::kWhite : ui::Rgba{85, 120, 138, 255}, path_max_w);
+        draw_btn(2, "BROWSE", false);
+        draw_btn(3, "AUTO", false);
+
+        const DotState ac2_st = ac2_saves_.HasAny()                            ? kDotDone
+                              : ac2_saves_.kind == Ac2SaveSourceKind::kCustom  ? kDotFail
+                                                                               : kDotWait;
+        const std::string ac2_badge =
+            ac2_saves_.kind == Ac2SaveSourceKind::kCustom       ? (ac2_saves_.HasAny() ? "CUSTOM" : "EMPTY")
+          : ac2_saves_.kind == Ac2SaveSourceKind::kAutoPhobos   ? "AUTO"
+          : ac2_saves_.kind == Ac2SaveSourceKind::kLocalMemcard ? "LOCAL"
+                                                                : "NONE";
+        const std::string ac2_summary = FormatAc2SaveSummary(ac2_saves_);
+        {
+            const float sy = S(438.0f);
+            cv.FillRect(I(476), int(std::round(sy + S(36.0f))), I(742), B(1), {63, 180, 255, 36});
+            const ui::Rgba dot_col = ac2_st == kDotDone ? ui::kOk
+                                   : ac2_st == kDotFail ? ui::kMars
+                                                        : ui::kMute;
+            if (ac2_st == kDotWait) cv.StrokeRect(I(480), int(std::round(sy + S(12.0f))), B(11), B(11), dot_col, B(1));
+            else cv.FillRect(I(480), int(std::round(sy + S(12.0f))), B(11), B(11), dot_col);
+            const float bw = ui::MeasureText(ui::kOrbitron700, chk_r_px, S(0.8f), ac2_badge);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, chk_l_px, S(0.6f), ac2_summary, S(504.0f), sy, S(36.0f),
+                                  ac2_st == kDotWait ? ui::WithAlpha(ui::kText, 140) : ui::kText,
+                                  S(694.0f) - bw);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, chk_r_px, S(0.8f), ac2_badge, S(1214.0f) - bw, sy, S(36.0f),
+                                  ac2_st == kDotFail ? ui::kMars : (ac2_st == kDotDone ? ui::kOk : ui::kMute));
+        }
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(15), S(20.0f),
+                            "Detected saves appear read-only on Memory Card Slot 1 under LOAD GAME -> CONVERT DATA "
+                            "(AC2) and SYSTEM -> EMBLEM_LOAD.",
+                            S(480.0f), S(482.0f), S(734.0f), S(48.0f), ui::kNoteText);
+
         if (Ready()) {
-            draw_btn(2, "MAIN MENU", false);
-            draw_btn(3, "SORTIE", true);
+            draw_btn(4, "MAIN MENU", false);
+            draw_btn(5, "SORTIE", true);
         }
 
         bool band_bad = false;
         const std::string band_txt = BandText(&band_bad);
         ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
-        DrawFooter(cv, s, "The disc path is saved in pc_settings.ini beside the executable", true);
+        DrawFooter(cv, s, "Paths are saved in pc_settings.ini \xc2\xb7 Phobos saves are read-only", true);
     }
 
     void RenderMods(ui::Canvas& cv, float s) {
@@ -2158,7 +2294,10 @@ private:
     u64 tick_ = 0;
     ui::SettingsScreenState settings_;
 
+    enum class BrowseKind { kNone, kDisc, kAc2Save };
+
     DiscInfo disc_;
+    Ac2SaveDiscovery ac2_saves_;
     std::string flash_;
     bool flash_bad_ = false;
     u64 flash_until_ = 0;
@@ -2184,6 +2323,7 @@ private:
     std::thread verify_thread_;
 
     bool browsing_ = false;
+    BrowseKind browse_kind_ = BrowseKind::kNone;
     bool browse_ready_ = false;
     std::string browse_result_;
     std::thread browse_thread_;

@@ -15,6 +15,7 @@
 
 #include <cstdlib>
 
+#include "ac2_save_import.h"
 #include "controls.h"
 #include "cutscene_skip.h"
 #include "fast_save.h"
@@ -132,6 +133,7 @@ void RegisterGameOverrides() {
     // Built-in HD texture pack mod: GPU upscaler (4x/2x) with mipmaps and AF.
     ps2host::texture_pack::SetUpscaleAvailable(true);
 
+    ac2::RegisterAc2SaveImportOverrides();
     ac2::RegisterControlOverrides();
     ac2::RegisterHighFpsOverrides();
     ac2::RegisterWidescreenOverrides();

@@ -59,6 +59,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | Module | Status | Notes |
 | --- | --- | --- |
 | `launcher.cpp`, `launcher_sfx.cpp`, `github_updater.cpp`, `settings_panel.cpp` | Active | Guest-address-free native Affogato launcher, updater, and F9 settings UI |
+| `ac2_save_import.cpp` | Active | Auto-discovers Armored Core 2 (Phobos) `BASLUS-20014S*`/`BASLUS-20014E*` saves & emblems (`~/.local/share/ac2/memcard`, sibling portable folders, or `ac2_save_dir`) and serves them read-only on Memory Card Slot 1 via `F_002D05B0` (`sceMcInit`) / `mcserv` (`0x80000400`) |
 | `sound/*` (`FSIOPSND`, `FSIOPAPM`, `MODMIDI`, `MODHSYN`, `SDRDRV`, native mixer) | Active | Native host drivers for all 5 IOP sound modules (`0x1010`, `0x1234` VAGp ADPCM briefing voices, `0x80000701`); set `AC2AA_SOUND_VM=1` to fall back to IOP VM |
 | `prompts.cpp` | Active | Host-side controller/keyboard prompt detection, 64×64 button prompt atlas (`54d45c3933f86c95-3501a0753e54416f-00001994`), and `SLUS_202.49` Key Assign RAM patching (`0x004988E8`, `0x004D9C10`–`0x004D9C78`) |
 | `controls.cpp` (mouse look, modern twin-stick, keyboard maps) | Active | Mapped to `SLUS_202.49` (`F_0013E6D8`, `F_001448E8`, `F_00103ED8`, `F_00103830`) with AC2:AA left-stick D-pad stripping and 2P Co-op (`game_mode == 4`) support |
@@ -169,3 +170,15 @@ Ported in `games/ac2aa/port/high_fps.cpp` (unit tests in `games/ac2aa/port/test_
   - `F_00130C60` (`ra = 0x0010886C`, fade state machine): split out from `SceneRender`; preserves `0x002FD2F0 + 0x11D..0x123` and `+0x133..0x134` on non-step frames.
   - `F_00163128` (`ra = 0x0010889C`, FCS box `F_00164C80`, aim diamond `F_00164AC8`, and 3 lock-on reticle modes `F_00163618` / `F_00164098` / `F_00163298` calling `F_00125D60` at `0x00163688` / `0x00164110` / `0x00163340`): re-places interpolated scene around call, advances canonical reticle smoothing once per 60 Hz step, injects interpolated screen coords into `F_00125D60`, and restores immediately after.
 - Non-step skips inside `F_001083B0`: `F_002AC610` (`ra = 0x00108530`), `F_00102BD0` (`ra = 0x00108538`), `F_001089F8` (`ra = 0x00108638`), `F_0019EAA0` (`ra = 0x001087E4`), `F_0019F2A0` (`ra = 0x001087EC`).
+
+## Armored Core 2 save & emblem import (`SLUS_202.49`)
+
+- **Memory card path table (`0x0045DEE0`, stride `0x20`):**
+  - `0x0045DEE0`: `/BASLUS-20249S*` (AC2:AA saves)
+  - `0x0045DF00`: `/BASLUS-20014S*` (AC2 saves, read by `LOAD GAME -> CONVERT DATA (AC2)` and `SYSTEM -> DATA_LOAD`)
+  - `0x0045DF20`: `/BASLUS-20249E*` (AC2:AA emblems)
+  - `0x0045DF40`: `/BASLUS-20014E*` (AC2 emblems, read by `SYSTEM -> EMBLEM_LOAD`)
+  - `0x0045DF60` / `0x0045DF80`: `/BASLUS-20249` / `/BASLUS-20014` base prefixes
+- **Mode switch & `libmc` entry point:** `gp - 0x51D8` (`0xFFFFAE28`) selects AC2:AA (`0`) vs AC2 (`1`) in `F_001C15F0`/`F_001C1CE0`; `F_002D05B0` (`sceMcInit`) binds `mcserv` RPC `0x80000400`.
+- **Host read-through overlay (`ac2_save_import.cpp`):** Hooks `F_002D05B0` (`sceMcInit`) to wrap `mcserv` (`0x80000400`) after `InstallIopServers()`. On Memory Card Slot 1 (`port=0, slot=0`), `/BASLUS-20014*` `getdir` (`0x0D`) merges local Deimos `memcard/` entries (taking precedence) with the discovered Phobos/AC2 source directory, and read-only `open`/`seek`/`read`/`close` (`0x02`/`0x04`/`0x05`/`0x03`) serves external files through virtual descriptors (`>= 0x4000`) without writing to Phobos's directory.
+- **AC2 save header layout (`BASLUS-20014Sxx/BASLUS-20014Sxx`, 29,792 bytes):** `+0x00` payload size (`0x7430`), `+0x04` credits (`u32`), `+0x0C` sortie count (`u16`), `+0x34` Shift-JIS pilot name.

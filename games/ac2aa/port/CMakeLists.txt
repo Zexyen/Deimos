@@ -80,6 +80,7 @@ add_custom_command(
 
 set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/ac2_save_import.cpp
     ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
     ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
     ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
@@ -126,5 +127,5 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 ps2_copy_steam_audio_runtime(ac2aa)
 if(WIN32)
-    target_link_libraries(ac2aa PRIVATE winhttp shell32)
+    target_link_libraries(ac2aa PRIVATE winhttp shell32 ole32)
 endif()

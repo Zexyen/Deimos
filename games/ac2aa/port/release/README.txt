@@ -48,6 +48,20 @@ Shortcuts:
   Alt+Enter         Toggle fullscreen
 
 
+Importing Armored Core 2 (Phobos) saves
+---------------------------------------
+
+Deimos automatically detects Armored Core 2 saves and emblems from Phobos
+(~/.local/share/ac2/memcard on Linux AppImage, or sibling Phobos/AC2-PC
+folders for portable installs). You can also point to any Phobos or PS2
+memcard folder in the launcher under ASSEMBLY -> AC2 SAVE DATA (or set
+ac2_save_dir in pc_settings.ini).
+
+Detected saves appear read-only on Memory Card Slot 1 in-game under
+LOAD GAME -> CONVERT DATA (AC2) and SYSTEM -> EMBLEM_LOAD. Your original
+Phobos save files are never modified.
+
+
 Files beside the executable
 ---------------------------
 
