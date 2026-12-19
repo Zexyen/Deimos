@@ -266,6 +266,7 @@ struct PlacedFloat {
 // Frame/mission state.
 bool g_in_mission = false;
 bool g_skip_step = false;
+bool g_menu_paused = false;
 bool g_saved_freeze_valid = false;
 u32 g_saved_freeze = 0;
 u32 g_saved_frame_counter = 0;
@@ -1104,6 +1105,7 @@ void LeaveMission(const char* why) {
     }
     g_in_mission = false;
     g_skip_step = false;
+    g_menu_paused = false;
     g_has_deferred_vif1_cam = false;
     g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
@@ -1214,9 +1216,9 @@ void GsSyncVOverride(lifted::Context& c) {
 // owned by widescreen.cpp, which delegates to HighFpsOnLockReticleFunc and
 // HighFpsOnLockReticleProject).
 void VsyncSwapOverride(lifted::Context& c) {
-    WidescreenOnFrame();
     const bool in_mission = (u32(c.r[31]) == kRaMissionVsync);
     HighFpsOnVsyncSwap(c, in_mission, false);
+    WidescreenOnFrame();
     F_0010AE08(c);
     HighFpsAfterVsyncSwap(c, in_mission, false);
 }
@@ -1304,14 +1306,20 @@ void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_
 void HighFpsAfterVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_skipping) {
     if (!in_mission_loop || cutscene_skipping || !g_in_mission) {
         g_skip_step = false;
+        g_menu_paused = false;
         return;
     }
 
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 gp = u32(c.r[28]);
 
-    // Decide whether this picture runs a simulation step.
-    const int steps = ps2host::HighFpsSteps(1, 1);
+    // Decide whether this picture runs a simulation step. While the in-game F9
+    // settings panel is open, pause all simulation steps (at 60 FPS and above)
+    // while continuing to render every frame so live setting changes appear in
+    // real time beside the side panel.
+    const bool menu_paused = ps2host::PcMenuOpen();
+    g_menu_paused = menu_paused;
+    const int steps = menu_paused ? 0 : ps2host::HighFpsSteps(1, 1);
     if (steps == 0) {
         g_skip_step = true;
         g_saved_freeze = u32(mem.Read(gp + kGpFreezeCounter, 4));
@@ -1328,6 +1336,8 @@ void HighFpsAfterVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutsce
 }
 
 bool HighFpsShouldSkipStep() { return g_skip_step; }
+
+bool HighFpsMenuPaused() { return g_in_mission && g_menu_paused; }
 
 bool HighFpsOnTerrainBuild(lifted::Context& c) {
     if (!g_in_mission || !ps2host::HighFpsActive()) return false;
@@ -1361,7 +1371,11 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
 
     g_picture_ran_step = ran_step;
     g_lock_reticle_stepped_count = 0;
-    g_picture_t = ps2host::HighFpsActive() ? std::clamp(ps2host::HighFpsPictureTime(), 0.0f, 1.0f) : 1.0f;
+    if (!g_menu_paused) {
+        g_picture_t = ps2host::HighFpsActive() ? std::clamp(ps2host::HighFpsPictureTime(), 0.0f, 1.0f) : 1.0f;
+    } else if (!ps2host::HighFpsActive()) {
+        g_picture_t = 1.0f;
+    }
 
     // Place interpolated camera, objects, bones, booster/effect matrices,
     // FCS/lock-on transforms, and particles before any 3D DMA is kicked.
