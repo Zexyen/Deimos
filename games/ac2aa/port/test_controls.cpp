@@ -483,27 +483,35 @@ void TestLimiterReleaseKeyboardBinding() {
         return mask;
     };
 
-    // Default PS2 ActionMasks: look_up = R2, look_down = L2, over_boost = R3.
+    // Default PS2 ActionMasks: strafe_left = L1, strafe_right = R1,
+    // look_up = R2, look_down = L2, over_boost = R3.
+    // AC2:AA's F_00147DA8 requires all four shoulder actions held plus the
+    // Over Boost rising edge (unlike AC2, which only checked look_up + look_down).
     ac2::ActionMasks ps2_default{};
+    ps2_default.strafe_left = Bit(kL1);
+    ps2_default.strafe_right = Bit(kR1);
     ps2_default.look_up = Bit(kR2);
     ps2_default.look_down = Bit(kL2);
     ps2_default.over_boost = Bit(kR3);
 
-    EXPECT(map_play(defaults, ps2_default, 'X') == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    const u16 kDefaultLimiter = u16(Bit(kL1) | Bit(kR1) | Bit(kR2) | Bit(kL2) | Bit(kR3));
+    EXPECT(map_play(defaults, ps2_default, 'X') == kDefaultLimiter);
     EXPECT(map_play(defaults, ps2_default, VK_LSHIFT) == Bit(kR3));
     EXPECT(map_play(defaults, ps2_default, 'C') == u16(Bit(kR2) | Bit(kL2)));
 
-    // Custom in-game AC2 Key Config ActionMasks are honored automatically.
+    // Custom in-game AC2:AA Key Config ActionMasks are honored automatically.
     ac2::ActionMasks custom{};
+    custom.strafe_left = Bit(kLeft);
+    custom.strafe_right = Bit(kRight);
     custom.look_up = Bit(kTriangle);
     custom.look_down = Bit(kCross);
     custom.over_boost = Bit(kL1);
-    EXPECT(map_play(defaults, custom, 'X') == u16(Bit(kTriangle) | Bit(kCross) | Bit(kL1)));
+    EXPECT(map_play(defaults, custom, 'X') == u16(Bit(kLeft) | Bit(kRight) | Bit(kTriangle) | Bit(kCross) | Bit(kL1)));
 
     // Rebinding play.r1 moves Limiter Release to the new key; unbinding clears it.
     Table rebound = defaults;
     rebound.physical[kR1] = 'G';
-    EXPECT(map_play(rebound, ps2_default, 'G') == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(map_play(rebound, ps2_default, 'G') == kDefaultLimiter);
     EXPECT(map_play(rebound, ps2_default, 'X') == 0u);
 
     rebound.physical[kR1] = 0;
@@ -511,9 +519,9 @@ void TestLimiterReleaseKeyboardBinding() {
     EXPECT(map_play(rebound, ps2_default, 'G') == 0u);
 
     // End-to-end through AcInputUpdateOverride (F_0013E6D8): holding X in live
-    // gameplay passes look_up | look_down | over_boost into F_0013E6D8 while
-    // Ac2KeyboardMapper keeps X silent during live mission mode and restores X
-    // as menu Cross once mission_state enters post-battle (5).
+    // gameplay passes strafe_left | strafe_right | look_up | look_down | over_boost
+    // into F_0013E6D8 while Ac2KeyboardMapper keeps X silent during live mission
+    // mode and restores X as menu Cross once mission_state enters post-battle (5).
     ac2::RegisterControlOverrides();
     ac2::ReloadPlayKeys();
     auto it_input = g_overrides.find(0x0013E6D8u);
@@ -530,6 +538,8 @@ void TestLimiterReleaseKeyboardBinding() {
     g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
     g_mem.Write(kAc0 + 0x04u, 5000u, 4);      // AP > 0
     g_mem.Write(kCam0 + 0x00u, 0u, 1);        // 3rd-person camera
+    g_mem.Write(kAc0 + 0x730u + 0x10u, Bit(kL1), 2);  // strafe_left
+    g_mem.Write(kAc0 + 0x730u + 0x12u, Bit(kR1), 2);  // strafe_right
     g_mem.Write(kAc0 + 0x730u + 0x14u, Bit(kR2), 2);  // look_up
     g_mem.Write(kAc0 + 0x730u + 0x16u, Bit(kL2), 2);  // look_down
     g_mem.Write(kAc0 + 0x730u + 0x1Au, Bit(kR3), 2);  // over_boost
@@ -543,7 +553,7 @@ void TestLimiterReleaseKeyboardBinding() {
     c.r[5] = 0u;
     c.r[31] = 0x00109E08u;  // kRaSingleMain
     it_input->second(c);
-    EXPECT(g_last_f0013e6d8_buttons == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(g_last_f0013e6d8_buttons == kDefaultLimiter);
     EXPECT(g_keyboard_mapper() == 0u);
 
     // Post-battle prompt: X reverts cleanly to menu Cross.

@@ -87,6 +87,7 @@ Verified against `SLUS_202.49` disassembly and live headless runs in AC Test and
 | Map overlay loop | `0x00103830` (`F_00103830`) | Called from `F_001089F8` on Select press (`0x1`) |
 | Camera update | `0x0015E258` | Mode dispatch table at `0x00449120` (Mode 0 3rd-person `F_0015E828`, Mode 1 1st-person `F_0015EF80`) |
 | AC turning / idle timer / action masks | `0x00146BA8` / `0x001416B8` / `0x0014B810` | Yaw integration (`+0xA8` -> `+0x64`), 30 s idle timeout (`+0xCE4 < 0x709`), 14 action masks copied into `ac + 0x730..0x74A` |
+| Over Boost & Limiter Release | `0x00147DA8` (called at `0x0013ECE0` in `F_0013EC80`) | Limiter Release (`0x00147E10`–`0x00147E74`) requires all four shoulder masks (`strafe_left` `+0x740`, `strafe_right` `+0x742`, `look_up` `+0x744`, `look_down` `+0x746`) held in `ac + 0xB4` plus `over_boost` (`+0x74A`) rising edge in `ac + 0xB8` |
 | Key Assign screen & font measure | `0x0029B138` / `0x0028A568` | Reads 14 label pointers from `0x004988E8`; 47-entry glyph table at `0x00497F00` (`A-Z 0-9 a-h / % -`) |
 
 ### Guest RAM structs & tables
