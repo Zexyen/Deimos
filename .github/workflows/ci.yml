@@ -139,6 +139,19 @@ jobs:
             -o build/host-tests/test_controls
           ./build/host-tests/test_controls
 
+      - name: Build and run AC2 cutscene skip and high FPS tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2aa/port/cutscene_skip.cpp games/ac2aa/port/test_cutscene_skip.cpp \
+            -o build/host-tests/test_cutscene_skip
+          ./build/host-tests/test_cutscene_skip
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2aa/port/cutscene_skip.cpp games/ac2aa/port/high_fps.cpp games/ac2aa/port/test_high_fps.cpp \
+            -o build/host-tests/test_high_fps
+          ./build/host-tests/test_high_fps
+
       - name: Build and run AC2 save import tests
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror \
