@@ -74,6 +74,7 @@ add_custom_command(
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-ui.ttf
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-display.ttf
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-hud.ttf
+            ${AC2AA_PHOBOS_FONTS_DIR}/phobos-wide.ttf
             ${AC2AA_ART_ICON}
             ${AC2AA_ART_PATCH}
     COMMENT "Generating Deimos Affogato launcher, settings panel, and font assets")
