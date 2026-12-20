@@ -92,6 +92,7 @@ set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
     ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp
     ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/fs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sound/ads.cpp
@@ -105,13 +106,6 @@ set(DEIMOS_PORT_SOURCES
     ${AC2AA_SETTINGS_FONTS_INC}
     ${AC2AA_PHOBOS_FONTS_INC}
     ${AC2AA_LAUNCHER_ART_INC})
-
-# Reference AC2 guest-address hook modules: add each module back to DEIMOS_PORT_SOURCES
-# once its SLUS_202.49 addresses and memory layouts are mapped and verified.
-if(DEIMOS_ENABLE_AC2_HOOKS)
-    list(APPEND DEIMOS_PORT_SOURCES
-        ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp)
-endif()
 
 ps2_add_port(ac2aa
     GAME ${CMAKE_CURRENT_LIST_DIR}/..

@@ -1,7 +1,7 @@
 /*
- * Armored Core 2: EE-side 3D sound emitter and listener overrides.
+ * Armored Core 2: Another Age: EE-side 3D sound emitter and listener overrides.
  *
- * AC2 manages up to 63 active SE slots at 0x003E6B90 (stride 0x80):
+ * SLUS_202.49 manages up to 63 active SE slots at 0x00457D10 (stride 0x80):
  *   +0x00  s8      active (0 free, 1 active)
  *   +0x01  s8      spatial mode (0 = 2D/finished one-shot, 1 = 3D one-shot,
  *                  2 = 3D tracked, 0x64 = fading out)
@@ -11,11 +11,12 @@
  *   +0x36  s16     se_id (0..62, passed as Sony FD message id == slot_idx)
  *
  * All overrides are pure read-only observers around the original lifted
- * functions, so AC2_SOUND_SPU2=1, AC2_SOUND_VM=1, and audio_mode=stereo remain
- * bit-identical.
+ * functions, so AC2_SOUND_SPU2=1, AC2AA_SOUND_VM=1, and audio_mode=stereo
+ * remain bit-identical. SLUS_202.49 mapping evidence is in docs/FINDINGS.md.
  */
 
 #include "spatial_audio.h"
+#include "cutscene_skip.h"
 
 #include <cmath>
 #include <cstring>
@@ -26,31 +27,31 @@
 #include "ps2host/memory.h"
 #include "ps2rt/lifted.h"
 
-extern void F_001979F0(lifted::Context& c);
-extern void F_00197E80(lifted::Context& c);
-extern void F_00197EF8(lifted::Context& c);
-extern void F_001985B8(lifted::Context& c);
-extern void F_00198708(lifted::Context& c);
-extern void F_00198A90(lifted::Context& c);
-extern void F_001AA700(lifted::Context& c);
+extern void F_0019F548(lifted::Context& c);
+extern void F_0019F9C8(lifted::Context& c);
+extern void F_0019FA40(lifted::Context& c);
+extern void F_001A00F8(lifted::Context& c);
+extern void F_001A0248(lifted::Context& c);
+extern void F_001A05D0(lifted::Context& c);
+extern void F_001BCEF8(lifted::Context& c);
 
 namespace ac2 {
 namespace {
 
 using ac2::sound::spatial::Vec3;
 
-constexpr u32 kGameStateBase = 0x002B67D0u;
-constexpr u32 kGameModeOffset = 0x132u;          // 3 = 2P split-screen
-constexpr u32 kReplayCamModeOffset = 0x144u;     // 2 = free/spectator camera at 0x003C3580
-constexpr u32 kCameraBase = 0x002B6080u;         // stride 0x100 per player
-constexpr u32 kSpectatorCameraBase = 0x003C3580u;
-constexpr u32 kSeTableBase = 0x003E6B90u;        // 63 slots, stride 0x80
+constexpr u32 kGameStateBase = 0x002FD2F0u;
+constexpr u32 kSplitScreenOffset = 0x154u;       // != 0 for 2P split-screen VS/Co-op (game_mode 3/4)
+constexpr u32 kReplayCamModeOffset = 0x144u;     // >= 2 = free/spectator camera at 0x002FCC00
+constexpr u32 kCameraBase = 0x002FC800u;         // stride 0x100 per player
+constexpr u32 kSpectatorCameraBase = 0x002FCC00u;
+constexpr u32 kSeTableBase = 0x00457D10u;        // 63 slots, stride 0x80
 constexpr u32 kSeSlotStride = 0x80u;
-constexpr u32 kAmbientPointTable = 0x01D09B20u;  // stride 0x20: pos[3], pad, slot_idx, radius
+constexpr u32 kAmbientPointTable = 0x01CBFAA0u;  // stride 0x20: pos[3], pad, slot_idx, radius
 
-constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
-constexpr u32 kGpSeReqPtr = 0xFFFFBF64u;
-constexpr u32 kGpAmbientPointCount = 0xFFFFBFA4u;
+constexpr u32 kGpActivePlayer = 0xFFFFA844u;
+constexpr u32 kGpSeReqPtr = 0xFFFFB538u;
+constexpr u32 kGpAmbientPointCount = 0xFFFFB570u;
 
 constexpr u32 kRamMin = 0x00100000u;
 constexpr u32 kRamMax = 0x01F80000u;
@@ -78,7 +79,7 @@ inline bool ReadVec3(ps2host::Memory& mem, u32 addr, Vec3& out) {
 }
 
 inline bool IsSplitScreen(ps2host::Memory& mem) {
-    return s8(mem.Read(kGameStateBase + kGameModeOffset, 1)) == 3;
+    return s8(mem.Read(kGameStateBase + kSplitScreenOffset, 1)) != 0;
 }
 
 void UpdateListenerFromGameState(ps2host::Memory& mem, u32 gp) {
@@ -88,7 +89,7 @@ void UpdateListenerFromGameState(ps2host::Memory& mem, u32 gp) {
     }
     const s32 replay_cam = s32(mem.Read(kGameStateBase + kReplayCamModeOffset, 4));
     u32 cam_base = kSpectatorCameraBase;
-    if (replay_cam != 2) {
+    if (replay_cam < 2) {
         const u32 active_player = ValidGuestPtr(gp + kGpActivePlayer, 4) ? (u32(mem.Read(gp + kGpActivePlayer, 4)) & 1u) : 0u;
         cam_base = kCameraBase + active_player * 0x100u;
     }
@@ -102,8 +103,13 @@ void UpdateListenerFromGameState(ps2host::Memory& mem, u32 gp) {
     ac2::sound::spatial::UpdateListenerFromAc2Camera(eye, yaw, pitch, true);
 }
 
-// F_00197EF8: Play SE from request struct at *(gp + 0xFFFFBF64).
+// F_0019FA40: Play SE from request struct at *(gp + 0xFFFFB538).
 void SePlayOverride(lifted::Context& c) {
+    // This replaces cutscene_skip.cpp's override at the same address (last one registered wins), so keep its SFX mute.
+    if (ac2::CutsceneSkipActive()) {
+        c.r[2] = 0x52ull;  // F_0019FA40's "no SFX voice channel" result
+        return;
+    }
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 gp = u32(c.r[28]);
     u8 req_mode = 0;
@@ -120,7 +126,7 @@ void SePlayOverride(lifted::Context& c) {
         }
     }
 
-    F_00197EF8(c);
+    F_0019FA40(c);
 
     const s32 slot = s32(c.r[2]);
     if (slot < 0 || slot >= s32(ac2::sound::spatial::kSeSlotCount)) return;
@@ -144,22 +150,22 @@ void SePlayOverride(lifted::Context& c) {
     ac2::sound::spatial::OnSlotTriggered(u32(slot), true, req_mode == 2, pos_ptr, pos, req_max_dist);
 }
 
-// F_001985B8: Play 2D/UI SE (always non-spatial).
+// F_001A00F8: Play 2D/UI SE (always non-spatial).
 void SePlay2dOverride(lifted::Context& c) {
-    F_001985B8(c);
+    F_001A00F8(c);
     const s32 slot = s32(c.r[2]);
     if (slot >= 0 && slot < s32(ac2::sound::spatial::kSeSlotCount)) {
         ac2::sound::spatial::OnSlotTriggered(u32(slot), false, false, 0, {}, 0.0f);
     }
 }
 
-// F_001979F0: Per-frame 3D SE update.
+// F_0019F548: Per-frame 3D SE update.
 void SeUpdateOverride(lifted::Context& c) {
     ac2::sound::spatial::SyncModeFromSettings();
     const u32 gp = u32(c.r[28]);
     ps2host::Memory& mem = ps2host::GuestMemory();
     UpdateListenerFromGameState(mem, gp);
-    F_001979F0(c);
+    F_0019F548(c);
 
     // Refresh live world positions for active 3D SE slots.
     for (u32 slot = 0; slot < ac2::sound::spatial::kSeSlotCount; ++slot) {
@@ -175,10 +181,10 @@ void SeUpdateOverride(lifted::Context& c) {
     }
 }
 
-// F_00198A90: Explicit world position update for a mode-2 SE slot.
+// F_001A05D0: Explicit world position update for a mode-2 SE slot.
 void SeSetPosOverride(lifted::Context& c) {
     const u32 slot = u32(c.r[4]);
-    F_00198A90(c);
+    F_001A05D0(c);
     if (slot >= ac2::sound::spatial::kSeSlotCount) return;
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 slot_addr = kSeTableBase + slot * kSeSlotStride;
@@ -188,29 +194,29 @@ void SeSetPosOverride(lifted::Context& c) {
     }
 }
 
-// F_00198708: Stop or fade out a single SE slot.
+// F_001A0248: Stop or fade out a single SE slot.
 void SeStopOverride(lifted::Context& c) {
     const u32 slot = u32(c.r[4]);
     const u32 fade = u32(c.r[5]);
-    F_00198708(c);
+    F_001A0248(c);
     if (slot < ac2::sound::spatial::kSeSlotCount && fade == 0) {
         ac2::sound::spatial::OnSlotStopped(slot);
     }
 }
 
-// F_00197E80: Stop all SE slots (scene/menu transition).
+// F_0019F9C8: Stop all SE slots (scene/menu transition).
 void SeStopAllOverride(lifted::Context& c) {
-    F_00197E80(c);
+    F_0019F9C8(c);
     ac2::sound::spatial::OnAllSlotsStopped();
     ac2::sound::spatial::UpdateListenerFromAc2Camera({}, 0.0f, 0.0f, false);
 }
 
-// F_001AA700: Stage 3D ambient point emitters (0x01D09B20, stride 0x20).
+// F_001BCEF8: Stage 3D ambient point emitters (0x01CBFAA0, stride 0x20).
 // Aggregates multiple stage ambient points sharing one SE slot by energy weight
 // so turbines, waterfalls, and generators localize in 3D surround.
 void AmbientPointUpdateOverride(lifted::Context& c) {
     const u32 gp = u32(c.r[28]);
-    F_001AA700(c);
+    F_001BCEF8(c);
 
     ps2host::Memory& mem = ps2host::GuestMemory();
     if (IsSplitScreen(mem) || !ValidGuestPtr(gp + kGpAmbientPointCount, 4)) return;
@@ -257,13 +263,13 @@ void AmbientPointUpdateOverride(lifted::Context& c) {
 
 void RegisterSpatialAudioOverrides() {
     ac2::sound::spatial::InitFromSettings();
-    ps2host::Override(0x00197EF8u, SePlayOverride, "AC2 3D audio: capture SE slot world position");
-    ps2host::Override(0x001985B8u, SePlay2dOverride, "AC2 3D audio: mark 2D/UI SE slots non-spatial");
-    ps2host::Override(0x001979F0u, SeUpdateOverride, "AC2 3D audio: update listener camera and tracked SE positions");
-    ps2host::Override(0x00198A90u, SeSetPosOverride, "AC2 3D audio: track explicit SE position updates");
-    ps2host::Override(0x00198708u, SeStopOverride, "AC2 3D audio: clear stopped SE slot metadata");
-    ps2host::Override(0x00197E80u, SeStopAllOverride, "AC2 3D audio: reset SE slots on scene change");
-    ps2host::Override(0x001AA700u, AmbientPointUpdateOverride, "AC2 3D audio: spatialize stage ambient point emitters");
+    ps2host::Override(0x0019FA40u, SePlayOverride, "AC2 3D audio: capture SE slot world position");
+    ps2host::Override(0x001A00F8u, SePlay2dOverride, "AC2 3D audio: mark 2D/UI SE slots non-spatial");
+    ps2host::Override(0x0019F548u, SeUpdateOverride, "AC2 3D audio: update listener camera and tracked SE positions");
+    ps2host::Override(0x001A05D0u, SeSetPosOverride, "AC2 3D audio: track explicit SE position updates");
+    ps2host::Override(0x001A0248u, SeStopOverride, "AC2 3D audio: clear stopped SE slot metadata");
+    ps2host::Override(0x0019F9C8u, SeStopAllOverride, "AC2 3D audio: reset SE slots on scene change");
+    ps2host::Override(0x001BCEF8u, AmbientPointUpdateOverride, "AC2 3D audio: spatialize stage ambient point emitters");
 }
 
 }  // namespace ac2
