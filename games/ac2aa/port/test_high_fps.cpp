@@ -80,6 +80,7 @@ constexpr u32 kMissionStateAddr = kGameStateBase + 0x11Du;
 constexpr u32 kGameModeAddr = kGameStateBase + 0x132u;
 constexpr u32 kReplayStateAddr = kGameStateBase + 0x133u;
 constexpr u32 kMsgHideFlagAddr = kGameStateBase + 0x135u;
+constexpr u32 kGameStateSplitFlagAddr = kGameStateBase + 0x154u;
 constexpr u32 kMessageShowFlagAddr = 0x0031A993u;
 constexpr u32 kMessageBoxBase = 0x00459E00u;
 
@@ -111,17 +112,25 @@ constexpr u32 kRaMissionWorldMarkers = 0x00108864u;
 constexpr u32 kRaMissionFadeRender = 0x0010886Cu;
 constexpr u32 kRaMissionFcsRender = 0x0010889Cu;
 constexpr u32 kRaMissionMsgRender = 0x00108920u;
+constexpr u32 kRaScenePostAcGsState = 0x00113690u;
+constexpr u32 kRaSceneRenderPostAc = 0x00130C48u;
+constexpr u32 kRaAcUpdateWeapons = 0x0013F0D0u;
 constexpr u32 kRaLockReticleProject0 = 0x00163688u;
 constexpr u32 kRaLockReticleProject1 = 0x00164110u;
 constexpr u32 kRaLockReticleProject2 = 0x00163340u;
 
 constexpr u32 kAddrVsyncSwap = 0x0010AE08u;
 constexpr u32 kAddrVif1Kick = 0x0010EEC0u;
+constexpr u32 kAddrGsDrawState = 0x00111668u;
+constexpr u32 kAddrScenePostAc = 0x00113380u;
 constexpr u32 kAddrWorldMarkers = 0x00123C10u;
 constexpr u32 kAddrSceneRender = 0x00130BD8u;
 constexpr u32 kAddrFadeRender = 0x00130C60u;
 constexpr u32 kAddrDynObjBuild = 0x00133E30u;
 constexpr u32 kAddrTerrainBuild = 0x00134170u;
+constexpr u32 kAddrAcPartUpdateA = 0x0013FE58u;
+constexpr u32 kAddrAcBoneBuild = 0x00144828u;
+constexpr u32 kAddrAcWeapons = 0x00150CF8u;
 constexpr u32 kAddrFcsRender = 0x00163128u;
 constexpr u32 kAddrMsgTextDraw = 0x001A08C0u;
 constexpr u32 kAddrMsgBoxDraw = 0x001A0BF0u;
@@ -195,6 +204,15 @@ int g_fade_render_calls = 0;
 int g_stage72_calls = 0;
 int g_stage74_calls = 0;
 int g_vram_scroll_calls = 0;
+
+// Single-player F_00113380 / F_00150CF8 bone-sync simulation state.
+bool g_simulate_sp_ac_post_pass = false;
+int g_113380_ac_loop_runs = 0;
+int g_113380_particle_draw_runs = 0;
+u32 g_ac_count_at_particle_draw = 0;
+int g_ac_bone_build_calls = 0;
+int g_ac_part_update_calls = 0;
+float g_ac_bone_x_at_weapons = -1.0f;
 
 void WriteFloat(u32 addr, float v) {
     u8* p = g_mem.Translate(addr, 4);
@@ -408,6 +426,36 @@ void F_00102BD0(lifted::Context&) {}
 void F_001089F8(lifted::Context&) {}
 void F_0010AE08(lifted::Context&) {}
 void F_001113F8(lifted::Context&) {}
+void F_00111668(lifted::Context&) {}
+void F_00113380(lifted::Context& c) {
+    const u32 gp = u32(c.r[28]);
+    const s32 ac_count = s32(g_mem.Read(gp + kGpAcCount, 4));
+    if (ac_count > 0) {
+        ++g_113380_ac_loop_runs;
+        for (s32 i = 0; i < ac_count; ++i) {
+            const u32 ac = kAcArrayBase + u32(i) * kAcStructStride;
+            const u32 ac_obj = u32(g_mem.Read(ac + 0xC44u, 4));
+            if (ac_obj == 0u) continue;
+            std::memcpy(g_mem.Translate(ac_obj + 0x10u, 16), g_mem.Translate(ac + 0x50u, 16), 16);
+            std::memcpy(g_mem.Translate(ac_obj + 0x20u, 16), g_mem.Translate(ac + 0x60u, 16), 16);
+            if (s8(g_mem.Read(kGameStateSplitFlagAddr, 1)) == 0) {
+                lifted::Context sub = c;
+                sub.r[4] = ac_obj;
+                lifted::Call(sub, kAddrAcBoneBuild, 0x001135D0u);
+                if (s16(g_mem.Read(ac + 0x762u, 2)) != 0) {
+                    sub.r[4] = ac;
+                    sub.r[5] = 0ull;
+                    lifted::Call(sub, kAddrAcPartUpdateA, 0x00113608u);
+                }
+            }
+        }
+    }
+    lifted::Context gs = c;
+    lifted::Call(gs, kAddrGsDrawState, kRaScenePostAcGsState);
+    ++g_113380_particle_draw_runs;
+    g_ac_count_at_particle_draw = u32(g_mem.Read(gp + kGpAcCount, 4));
+}
+void F_00150CF8(lifted::Context&) { g_ac_bone_x_at_weapons = ReadFloat(kAcBoneBase + 0x40u + 0x30u); }
 void F_0019F428(lifted::Context&) {}
 void F_0019FA40(lifted::Context&) {}
 void F_001A0248(lifted::Context&) {}
@@ -447,7 +495,7 @@ void F_00125D60(lifted::Context& c) {
     g_mem.Write(out_ptr + 0x4u, u32(s32(clip[1] * q * 16.0f)), 4);
     g_mem.Write(out_ptr + 0x8u, u32(s32(clip[2] * q * 16.0f)), 4);
 }
-void F_00130BD8(lifted::Context&) {
+void F_00130BD8(lifted::Context& c) {
     ++g_scene_render_calls;
     if (g_enable_booster_probe) {
         g_booster0_tx_at_render = ReadFloat(kBoosterMat0Addr + 0x30u);
@@ -457,6 +505,10 @@ void F_00130BD8(lifted::Context&) {
         g_booster1_sz_at_render = RowLen3(kBoosterMat1Addr, 2);
         g_part2_rot_x_at_render = ReadFloat(kParticle2Addr + 0x90u);
         g_part2_scale_x_at_render = ReadFloat(kParticle2Addr + 0xA0u);
+    }
+    if (g_simulate_sp_ac_post_pass) {
+        lifted::Context sub = c;
+        lifted::Call(sub, kAddrScenePostAc, kRaSceneRenderPostAc);
     }
 }
 void F_00130C60(lifted::Context&) {
@@ -1117,6 +1169,176 @@ void TestF9MenuPausesSimulationAt60AndHighFps() {
     g_overrides.at(kAddrVsyncSwap)(leave_ctx);
 }
 
+void TestSinglePlayerAcBoneSyncPrevents113380CorruptionAndPhaseLag() {
+    // Regression test for issue #23: in single-player (game_state+0x154 == 0),
+    // AC2:AA normally skips F_00144828 / F_0013FE58 inside F_0013EC80 and runs
+    // them inside F_00113380 (called from F_00130BD8). Above 60 FPS, running
+    // F_00113380 while PlaceSceneBetween(t) is active overwrote canonical
+    // ac_obj / bone+0x40 with interpolated poses (breaking PutBackScene on
+    // every frame and creating a 50% velocity sawtooth at 144 FPS) and left
+    // AC bones + boosters lagging 1.5 steps behind the camera.
+    g_overrides[kAddrAcBoneBuild] = [](lifted::Context& c) {
+        ++g_ac_bone_build_calls;
+        const u32 obj = u32(c.r[4]);
+        const float x = ReadFloat(obj + 0x10u);
+        WriteIdentityMat4(obj + 0x40u, x, 0.0f, 0.0f);
+        const u32 bone = u32(g_mem.Read(obj + 0xA0u, 4));
+        if (bone != 0u) WriteIdentityMat4(bone + 0x40u, x, 0.0f, 0.0f);
+    };
+    g_overrides[kAddrAcPartUpdateA] = [](lifted::Context& c) {
+        ++g_ac_part_update_calls;
+        const u32 ac = u32(c.r[4]);
+        const u32 idx = u32(c.r[5]);
+        if (idx == 0u) {
+            const u32 ac_obj = u32(g_mem.Read(ac + 0xC44u, 4));
+            const u32 ac_bone = u32(g_mem.Read(ac_obj + 0xA0u, 4));
+            const float x = ReadFloat(ac_bone + 0x40u + 0x30u);
+            WriteIdentityMat4(kAcPart0Addr + 0x40u, x + 1.0f, 0.0f, 0.0f);
+            WriteIdentityMat4(kAcPartBoneBase + 0x40u, x + 1.0f, 0.0f, 0.0f);
+        }
+    };
+
+    g_simulate_sp_ac_post_pass = true;
+    g_enable_booster_probe = true;
+    g_113380_ac_loop_runs = 0;
+    g_113380_particle_draw_runs = 0;
+    g_ac_bone_build_calls = 0;
+    g_ac_part_update_calls = 0;
+
+    g_mem.Write(kGameModeAddr, 0u, 1);
+    g_mem.Write(kGameStateSplitFlagAddr, 0u, 1);
+    g_mem.Write(kGpBase + kGpAcCount, 1u, 4);
+    g_mem.Write(kGpBase + kGpActivePlayer, 0u, 4);
+    g_mem.Write(kGpBase + kGpMapHeaderPtr, 0u, 4);
+    g_mem.Write(kGpBase + kGpVif1CamPtr, kVif1CamSentinel, 4);
+    g_mem.Write(kGpBase + kGpParticleCount, 1u, 4);
+    g_mem.Write(kParticleListAddr, kParticle0Addr, 4);
+    g_mem.Write(kParticle0Addr + 0x0Cu, 0x80u, 1);
+    g_mem.Write(kParticle0Addr + 0x20u, kBoosterMat0Addr, 4);
+
+    // Wire AC struct 0 -> ac_obj 0 and arm part 0.
+    g_mem.Write(kAcArrayBase + 0xC44u, kAcObjAddr, 4);
+    g_mem.Write(kAcArrayBase + 0xC48u, 0u, 4);
+    g_mem.Write(kAcArrayBase + 0x75Eu, 0u, 2);
+    g_mem.Write(kAcArrayBase + 0x760u, 0u, 2);
+    g_mem.Write(kAcArrayBase + 0x762u, 1u, 2);  // part 0 equipped
+    g_mem.Write(kAcArrayBase + 0x764u, 0u, 2);
+    g_mem.Write(kAcArrayBase + 0x766u, 0u, 2);
+    g_mem.Write(kAcObjAddr + 0x04u, 1u, 2);
+    g_mem.Write(kAcObjAddr + 0xA0u, kAcBoneBase, 4);
+    g_mem.Write(kAcPart0Addr + 0x04u, 1u, 2);
+    g_mem.Write(kAcPart0Addr + 0xA0u, kAcPartBoneBase, 4);
+
+    WriteIdentityMat4(kProjMatrixAddr, 0.0f, 0.0f, 0.0f);
+    WriteVec3(kAcArrayBase + 0x50u, 0.0f, 0.0f, 0.0f);
+    WriteVec3(kAcArrayBase + 0x60u, 0.0f, 0.0f, 0.0f);
+    WriteVec3(kAcObjAddr + 0x10u, 0.0f, 0.0f, 0.0f);
+    WriteIdentityMat4(kAcObjAddr + 0x40u, 0.0f, 0.0f, 0.0f);
+    WriteIdentityMat4(kAcBoneBase + 0x40u, 0.0f, 0.0f, 0.0f);
+    WriteIdentityMat4(kAcPart0Addr + 0x40u, 1.0f, 0.0f, 0.0f);
+    WriteIdentityMat4(kAcPartBoneBase + 0x40u, 1.0f, 0.0f, 0.0f);
+    WriteScaledMat4(kBoosterMat0Addr, 1.0f, 1.0f, 2.0f, 0.0f, -0.5f, 0.0f, 0.0f);
+
+    auto run_sp_frame = [&](bool high_fps, bool step, float t, float ac_x) {
+        g_high_fps_active = high_fps;
+        g_next_steps = high_fps ? (step ? 1 : 0) : -1;
+        g_picture_time = t;
+        {
+            auto c = MakeCtx(kRaMissionVsync);
+            g_overrides.at(kAddrVsyncSwap)(c);
+        }
+        CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        CopyMat4(kRenderViewAddr, kViewMatrixAddr);
+        {
+            auto c = MakeCtx(kRaMissionVif1Cam);
+            c.r[4] = kVif1CamSentinel;
+            g_overrides.at(kAddrVif1Kick)(c);
+        }
+        {
+            auto c = MakeCtx(kRaMissionTerrainBuild);
+            c.r[4] = 1ull;
+            c.r[5] = 0ull;
+            g_overrides.at(kAddrTerrainBuild)(c);
+        }
+        if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
+            // Simulate F_0013EC80 updating ac+0x50, calling F_00150CF8 (weapons),
+            // computing booster matrix from parent AC bone+0x40 (F_00140430),
+            // and updating camera (F_0015E258) to follow ac_x.
+            WriteVec3(kAcArrayBase + 0x50u, ac_x, 0.0f, 0.0f);
+            WriteFloat(kAcArrayBase + 0x64u, 4.0f);  // > pi: must wrap in sync
+            {
+                auto c = MakeCtx(kRaAcUpdateWeapons);
+                c.r[4] = kAcArrayBase;
+                g_overrides.at(kAddrAcWeapons)(c);
+            }
+            const float parent_bone_x = ReadFloat(kAcBoneBase + 0x40u + 0x30u);
+            WriteScaledMat4(kBoosterMat0Addr, 1.0f, 1.0f, 2.0f, 0.0f, parent_bone_x - 0.5f, 0.0f, 0.0f);
+            WriteIdentityMat4(kViewMatrixAddr, -ac_x, 0.0f, 0.0f);
+            WriteIdentityMat4(kInvViewRotAddr, 0.0f, 0.0f, 0.0f);
+            WriteIdentityMat4(kViewProjMatrixAddr, -ac_x, 0.0f, 0.0f);
+        }
+        {
+            auto c = MakeCtx(kRaMissionSceneRender);
+            c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
+            g_overrides.at(kAddrSceneRender)(c);
+        }
+    };
+
+    // 1. Native 60 FPS frame: F_00150CF8 leaves vanilla path alone and F_00113380 runs its AC loop.
+    run_sp_frame(false, true, 1.0f, 10.0f);
+    Check(g_113380_ac_loop_runs == 1, "60 FPS runs vanilla F_00113380 AC bone loop");
+    CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 10.0f, 1e-4f, "60 FPS canonical AC bone updated to 10.0");
+
+    // 2. High-FPS (144 Hz irregular t sequence) frames: Step 1 (x=20), Step 2 (x=30), Step 3 (x=40).
+    g_113380_ac_loop_runs = 0;
+    g_113380_particle_draw_runs = 0;
+    g_ac_bone_build_calls = 0;
+    g_ac_part_update_calls = 0;
+    run_sp_frame(true, true, 1.0f, 20.0f);
+    Check(g_113380_ac_loop_runs == 0, "high FPS skips F_00113380 AC bone loop while interpolated");
+    Check(g_113380_particle_draw_runs == 1, "high FPS still runs F_00113380 particle draw passes");
+    Check(g_ac_bone_build_calls == 1 && g_ac_part_update_calls == 1,
+          "high FPS step runs AC and part bone rebuild exactly once");
+    Check(g_ac_count_at_particle_draw == 1u, "F_00113380 restores gp[kGpAcCount] before particle draw callbacks");
+    CheckNear(g_ac_bone_x_at_weapons, 20.0f, 1e-4f, "F_00150CF8 sees Step N AC bone x=20.0");
+    CheckNear(ReadFloat(kAcArrayBase + 0x64u), 4.0f - 6.2831853f, 1e-3f, "AC yaw wrapped into [-pi, pi]");
+
+    // Step 2 (x=30) at t=0.25 and non-step at t=0.67: AC, part, and booster must lock to camera!
+    run_sp_frame(true, true, 0.25f, 30.0f);
+    Check(g_113380_ac_loop_runs == 0, "step 2 skips F_00113380 AC loop");
+    Check(g_ac_bone_build_calls == 2 && g_ac_part_update_calls == 2,
+          "step 2 rebuilds AC and part bones once before weapons/boosters");
+    CheckNear(g_rview_tx_at_vif1_cam, -22.5f, 1e-3f, "step 2 camera eye at x=22.5 (t=0.25)");
+    CheckNear(g_ac_bone_x_at_terrain_build, 22.5f, 1e-3f, "step 2 AC bone in lockstep at x=22.5 (t=0.25)");
+    CheckNear(g_part_bone_x_at_terrain_build, 23.5f, 1e-3f, "step 2 AC part in lockstep at x=23.5 (t=0.25)");
+    CheckNear(g_booster0_tx_at_render, 22.0f, 1e-3f, "step 2 booster flame in lockstep at x=22.0 (t=0.25)");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 30.0f, 1e-4f, "step 2 restores canonical ac_obj+0x10=30.0");
+    CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 30.0f, 1e-4f, "step 2 restores canonical AC bone=30.0");
+    CheckNear(ReadFloat(kAcPartBoneBase + 0x40u + 0x30u), 31.0f, 1e-4f, "step 2 restores canonical part bone=31.0");
+
+    run_sp_frame(true, false, 0.67f, 999.0f);
+    Check(g_ac_bone_build_calls == 2 && g_ac_part_update_calls == 2,
+          "non-step frame does not rebuild AC or part bones");
+    Check(g_113380_particle_draw_runs == 3, "non-step frame still runs F_00113380 particle draw passes");
+    CheckNear(g_ac_bone_x_at_terrain_build, 26.7f, 1e-3f, "non-step t=0.67 AC bone at x=26.7");
+    CheckNear(g_part_bone_x_at_terrain_build, 27.7f, 1e-3f, "non-step t=0.67 AC part at x=27.7");
+    CheckNear(g_booster0_tx_at_render, 26.2f, 1e-3f, "non-step t=0.67 booster at x=26.2");
+    CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 30.0f, 1e-4f, "non-step t=0.67 keeps canonical AC bone=30.0");
+
+    // Step 3 (x=40) at t=0.08: previous non-step t=0.67 must NOT have corrupted canonical bone=30.0!
+    run_sp_frame(true, true, 0.08f, 40.0f);
+    CheckNear(g_rview_tx_at_vif1_cam, -30.8f, 1e-3f, "step 3 camera eye at x=30.8 (t=0.08)");
+    CheckNear(g_ac_bone_x_at_terrain_build, 30.8f, 1e-3f, "step 3 AC bone at x=30.8 with zero sawtooth");
+    CheckNear(g_part_bone_x_at_terrain_build, 31.8f, 1e-3f, "step 3 AC part at x=31.8 with zero sawtooth");
+    CheckNear(g_booster0_tx_at_render, 30.3f, 1e-3f, "step 3 booster at x=30.3 with zero sawtooth");
+    CheckNear(ReadFloat(kAcBoneBase + 0x40u + 0x30u), 40.0f, 1e-4f, "step 3 restores canonical AC bone=40.0");
+
+    g_simulate_sp_ac_post_pass = false;
+    g_enable_booster_probe = false;
+    g_mem.Write(kGpBase + kGpParticleCount, 0u, 4);
+    LeaveMission();
+}
+
 }  // namespace
 
 int main() {
@@ -1130,6 +1352,7 @@ int main() {
     TestWorldMarkersFadeStageDistortAndModeFallback();
     TestMouseAimOrbitDoesNotFalseCutWhileRealCutSnaps();
     TestF9MenuPausesSimulationAt60AndHighFps();
+    TestSinglePlayerAcBoneSyncPrevents113380CorruptionAndPhaseLag();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);

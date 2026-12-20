@@ -25,6 +25,15 @@
  *     flags & 0xC0), and active particles/projectiles (+0x80/+0x60/+0x90/+0xA0)
  *     are interpolated between the last two simulation steps at
  *     ps2host::HighFpsPictureTime().
+ *   - In single-player (game_state+0x154 == 0), AC2:AA normally defers copying
+ *     ac+0x50/0x60 -> ac_obj+0x10/0x20 and rebuilding AC / 6-part bone matrices
+ *     (F_00144828, F_0012A490, F_0013FE58/F_0013FED0) until F_00113380 inside
+ *     SceneRender (F_00130BD8). Above 60 FPS, we run that sync inside F_0013EC80
+ *     right before weapons/boosters (F_00150CF8 at 0x0013F0D0) and skip the
+ *     duplicate AC loop inside F_00113380 while PlaceSceneBetween(t) is active
+ *     (restoring gp+kGpAcCount at F_00111668 before particle draw callbacks),
+ *     so ACs, AC parts, AC shadows, and booster flames stay in lockstep with
+ *     Step N and canonical bone RAM is never overwritten by interpolated poses.
  *   - Immediately after SceneRender finishes (after all VIF1 DMAs complete),
  *     all interpolated RAM is restored before F_001BA990, the mission event
  *     script VM (F_001BAD98), and per-stage hooks (F_00168360) run.
@@ -63,12 +72,15 @@
 
 extern void F_00102BD0(lifted::Context& c);
 extern void F_0010EEC0(lifted::Context& c);
+extern void F_00111668(lifted::Context& c);
+extern void F_00113380(lifted::Context& c);
 extern void F_00116628(lifted::Context& c);
 extern void F_00123C10(lifted::Context& c);
 extern void F_00130BD8(lifted::Context& c);
 extern void F_00130C60(lifted::Context& c);
 extern void F_00133E30(lifted::Context& c);
 extern void F_00134170(lifted::Context& c);
+extern void F_00150CF8(lifted::Context& c);
 extern void F_00163128(lifted::Context& c);
 extern void F_00163618(lifted::Context& c);
 extern void F_002BACF8(lifted::Context& c);
@@ -78,11 +90,12 @@ namespace {
 
 // SLUS_202.49 guest addresses.
 constexpr u32 kGameStateBase = 0x002FD2F0u;
-constexpr u32 kMissionStateOffset = 0x11Du;  // +0x11D..0x123 fade/exit state
+constexpr u32 kMissionStateOffset = 0x11Du;       // +0x11D..0x123 fade/exit state
 constexpr u32 kFrameCounterOffset = 0x12Cu;
-constexpr u32 kGameModeOffset = 0x132u;      // 1 or 5 = iLink/co-op (keep 60 Hz)
-constexpr u32 kReplayStateOffset = 0x133u;   // +0x133..0x134 mutated by F_00130C60
-constexpr u32 kMsgHideFlagOffset = 0x135u;   // 0x002FD425
+constexpr u32 kGameModeOffset = 0x132u;           // 1 or 5 = iLink/co-op (keep 60 Hz)
+constexpr u32 kReplayStateOffset = 0x133u;        // +0x133..0x134 mutated by F_00130C60
+constexpr u32 kMsgHideFlagOffset = 0x135u;        // 0x002FD425
+constexpr u32 kGameStateSplitFlagOffset = 0x154u; // 0 = single-player (bones deferred to F_00113380)
 
 constexpr u32 kProjMatrixAddr = 0x002FBF80u;
 constexpr u32 kRenderViewAddr = 0x002FC100u;
@@ -95,7 +108,10 @@ constexpr u32 kAcArrayBase = 0x00306F40u;
 constexpr u32 kAcStructStride = 0x3CA0u;
 constexpr u32 kAcPitchOffset = 0x30u;
 constexpr u32 kAcPosOffset = 0x50u;
+constexpr u32 kAcRotOffset = 0x60u;
 constexpr u32 kAcYawOffset = 0x64u;
+constexpr u32 kAcObjPtrOffset = 0xC44u;
+constexpr u32 kAcCorePartPtrOffset = 0xC48u;
 constexpr u32 kAcFcsAimYawOffset = 0x108u;
 constexpr u32 kAcFcsAimPitchOffset = 0x10Cu;
 constexpr u32 kAcFcsBaseYawOffset = 0x110u;
@@ -145,6 +161,9 @@ constexpr u32 kRaMissionStageHook = 0x00108850u;
 constexpr u32 kRaMissionWorldMarkers = 0x00108864u;
 constexpr u32 kRaMissionFadeRender = 0x0010886Cu;
 constexpr u32 kRaMissionFcsRender = 0x0010889Cu;
+constexpr u32 kRaScenePostAcGsState = 0x00113690u;  // inside F_00113380 right after AC loop
+constexpr u32 kRaSceneRenderPostAc = 0x00130C48u;   // inside F_00130BD8
+constexpr u32 kRaAcUpdateWeapons = 0x0013F0D0u;     // inside F_0013EC80 before weapons/boosters
 
 constexpr u32 kRaLockReticleProject0 = 0x00163688u;  // inside F_00163618
 constexpr u32 kRaLockReticleProject1 = 0x00164110u;  // inside F_00164098
@@ -158,9 +177,16 @@ constexpr u32 kRaMsgBoxState3 = 0x001A18D0u;
 // Guest function addresses.
 constexpr u32 kAddrPadEdge = 0x00102BD0u;
 constexpr u32 kAddrVif1Kick = 0x0010EEC0u;
+constexpr u32 kAddrGsDrawState = 0x00111668u;
+constexpr u32 kAddrScenePostAc = 0x00113380u;
 constexpr u32 kAddrWorldMarkers = 0x00123C10u;
+constexpr u32 kAddrBoneHierarchy = 0x0012A490u;
 constexpr u32 kAddrFadeRender = 0x00130C60u;
 constexpr u32 kAddrDynObjBuild = 0x00133E30u;
+constexpr u32 kAddrAcPartUpdateA = 0x0013FE58u;
+constexpr u32 kAddrAcPartUpdateB = 0x0013FED0u;
+constexpr u32 kAddrAcBoneBuild = 0x00144828u;
+constexpr u32 kAddrAcWeapons = 0x00150CF8u;
 constexpr u32 kAddrFcsRender = 0x00163128u;
 constexpr u32 kAddrStage72Distort = 0x0016A0A0u;
 constexpr u32 kAddrStage74Distort = 0x0016A428u;
@@ -259,6 +285,9 @@ bool g_has_deferred_terrain_build = false;
 u64 g_deferred_terrain_a0 = 1ull;
 u64 g_deferred_terrain_a1 = 0ull;
 bool g_has_deferred_dynobj = false;
+u32 g_ac_bones_synced_mask = 0;
+bool g_skip_ac_sync_in_113380 = false;
+u32 g_saved_ac_count_113380 = 0;
 
 // Camera snapshot state (from 0x002FC180 View matrix).
 bool g_cam_has_prev = false;
@@ -631,7 +660,7 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
         Mat4 root;
         const bool root_valid = ReadMat4(obj + 0x40u, root) && ShapedMat4(root.m);
         if (root_valid) {
-            g_mat_curr.emplace(obj + 0x40u, root);
+            g_mat_curr.insert_or_assign(obj + 0x40u, root);
         }
         const u16 bone_count = u16(mem.Read(obj + 0x04u, 2));
         const u32 bone_ptr = u32(mem.Read(obj + 0xA0u, 4));
@@ -641,7 +670,7 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
         if (root_valid || has_bones) {
             Vec3 pos;
             if (ReadVec3(obj + 0x10u, pos) && ValidVec3(pos)) {
-                g_pos_curr.emplace(obj + 0x10u, pos);
+                g_pos_curr.insert_or_assign(obj + 0x10u, pos);
             }
         }
         if (has_bones) {
@@ -649,7 +678,7 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
                 const u32 mat_addr = bone_ptr + b * kBoneStride + 0x40u;
                 Mat4 bm;
                 if (ReadMat4(mat_addr, bm) && ShapedMat4(bm.m)) {
-                    g_mat_curr.emplace(mat_addr, bm);
+                    g_mat_curr.insert_or_assign(mat_addr, bm);
                 }
             }
         }
@@ -1086,8 +1115,150 @@ void LeaveMission(const char* why) {
     g_has_deferred_vif1_cam = false;
     g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
+    g_ac_bones_synced_mask = 0;
+    g_skip_ac_sync_in_113380 = false;
     ResetSnapshots();
     ps2host::HighFpsLeave(why);
+}
+
+// Mirror F_00113380's AC transform sync + single-player bone/part rebuild so
+// canonical AC root/bone/part matrices advance to Step N *before* weapons,
+// boosters, camera, collision, TakeDownScene, deferred VIF1, and AC shadows,
+// and never run inside F_00113380 while PlaceSceneBetween(t) is active.
+void SyncSingleAcBones(lifted::Context& c, u32 ac) {
+    if (ac < kRamMin || ac + kAcStructStride > kRamMax) return;
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const u32 ac_obj = u32(mem.Read(ac + kAcObjPtrOffset, 4));
+    if (ac_obj < kRamMin || ac_obj + kObjStride > kRamMax) return;
+
+    if (const u8* pos_src = generated::RamPointer(ac + kAcPosOffset, 16)) {
+        if (u8* pos_dst = generated::RamPointer(ac_obj + 0x10u, 16)) {
+            std::memcpy(pos_dst, pos_src, 16);
+        }
+    }
+
+    for (u32 off = 0; off < 12u; off += 4u) {
+        float ang = 0.0f;
+        if (ReadFloat(ac + kAcRotOffset + off, ang) && std::isfinite(ang)) {
+            while (ang > kPi) ang -= kTwoPi;
+            while (ang < -kPi) ang += kTwoPi;
+            if (u8* p = generated::RamPointer(ac + kAcRotOffset + off, 4)) {
+                std::memcpy(p, &ang, 4);
+            }
+        }
+    }
+
+    if (const u8* rot_src = generated::RamPointer(ac + kAcRotOffset, 16)) {
+        if (u8* rot_dst = generated::RamPointer(ac_obj + 0x20u, 16)) {
+            std::memcpy(rot_dst, rot_src, 16);
+        }
+    }
+
+    if (s8(mem.Read(kGameStateBase + kGameStateSplitFlagOffset, 1)) != 0) return;
+
+    const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7],
+              s_ra = c.r[31];
+
+    c.r[4] = u64(ac_obj);
+    lifted::Call(c, kAddrAcBoneBuild, 0x001135D0u);
+
+    const u32 c48 = u32(mem.Read(ac + kAcCorePartPtrOffset, 4));
+    if (c48 >= kRamMin && c48 + 0x3A4u <= kRamMax) {
+        const u32 sub = u32(mem.Read(c48 + 0x3A0u, 4));
+        if (sub >= kRamMin && sub < kRamMax) {
+            c.r[4] = u64(sub);
+            c.r[5] = u64(c48 + 0x340u);
+            lifted::Call(c, kAddrBoneHierarchy, 0x001135E0u);
+        }
+    }
+
+    if (s16(mem.Read(ac + 0x760u, 2)) != 0) {
+        c.r[4] = u64(ac);
+        c.r[5] = 1ull;
+        lifted::Call(c, kAddrAcPartUpdateA, 0x001135F4u);
+    }
+    if (s16(mem.Read(ac + 0x762u, 2)) != 0) {
+        c.r[4] = u64(ac);
+        c.r[5] = 0ull;
+        lifted::Call(c, kAddrAcPartUpdateA, 0x00113608u);
+    }
+    if (s16(mem.Read(ac + 0x75Eu, 2)) != 0) {
+        c.r[4] = u64(ac);
+        c.r[5] = 2ull;
+        lifted::Call(c, kAddrAcPartUpdateB, 0x0011361Cu);
+        c.r[4] = u64(ac);
+        c.r[5] = 3ull;
+        lifted::Call(c, kAddrAcPartUpdateB, 0x00113628u);
+    }
+    if (s16(mem.Read(ac + 0x766u, 2)) != 0) {
+        c.r[4] = u64(ac);
+        c.r[5] = 4ull;
+        lifted::Call(c, kAddrAcPartUpdateA, 0x0011363Cu);
+    }
+    if (s16(mem.Read(ac + 0x764u, 2)) != 0) {
+        c.r[4] = u64(ac);
+        c.r[5] = 5ull;
+        lifted::Call(c, kAddrAcPartUpdateA, 0x00113650u);
+    }
+
+    c.r[2] = s_v0;
+    c.r[3] = s_v1;
+    c.r[4] = s_a0;
+    c.r[5] = s_a1;
+    c.r[6] = s_a2;
+    c.r[7] = s_a3;
+    c.r[31] = s_ra;
+}
+
+void SyncUnsyncedAcBones(lifted::Context& c, u32 gp) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const s32 ac_count = s32(mem.Read(gp + kGpAcCount, 4));
+    if (ac_count <= 0) return;
+    const u32 n = u32(std::min(ac_count, 8));
+    for (u32 i = 0; i < n; ++i) {
+        if ((g_ac_bones_synced_mask & (1u << i)) != 0u) continue;
+        SyncSingleAcBones(c, kAcArrayBase + i * kAcStructStride);
+        g_ac_bones_synced_mask |= (1u << i);
+    }
+}
+
+void AcWeaponsOverride(lifted::Context& c) {
+    if (g_in_mission && ps2host::HighFpsActive() && !g_skip_step && u32(c.r[31]) == kRaAcUpdateWeapons) {
+        const u32 ac = u32(c.r[4]);
+        SyncSingleAcBones(c, ac);
+        if (ac >= kAcArrayBase) {
+            const u32 idx = (ac - kAcArrayBase) / kAcStructStride;
+            if (idx < 8u && kAcArrayBase + idx * kAcStructStride == ac) {
+                g_ac_bones_synced_mask |= (1u << idx);
+            }
+        }
+    }
+    F_00150CF8(c);
+}
+
+void GsDrawStateOverride(lifted::Context& c) {
+    if (g_skip_ac_sync_in_113380 && u32(c.r[31]) == kRaScenePostAcGsState) {
+        ps2host::GuestMemory().Write(u32(c.r[28]) + kGpAcCount, g_saved_ac_count_113380, 4);
+        g_skip_ac_sync_in_113380 = false;
+    }
+    F_00111668(c);
+}
+
+void ScenePostAcOverride(lifted::Context& c) {
+    if (g_in_mission && ps2host::HighFpsActive() && u32(c.r[31]) == kRaSceneRenderPostAc) {
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        const u32 gp = u32(c.r[28]);
+        g_saved_ac_count_113380 = u32(mem.Read(gp + kGpAcCount, 4));
+        g_skip_ac_sync_in_113380 = true;
+        mem.Write(gp + kGpAcCount, 0u, 4);
+        F_00113380(c);
+        if (g_skip_ac_sync_in_113380) {
+            mem.Write(gp + kGpAcCount, g_saved_ac_count_113380, 4);
+            g_skip_ac_sync_in_113380 = false;
+        }
+        return;
+    }
+    F_00113380(c);
 }
 
 void DrawNonStepStageOverlay(lifted::Context& c, u32 gp) {
@@ -1241,6 +1412,7 @@ void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_
     g_has_deferred_vif1_cam = false;
     g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
+    g_ac_bones_synced_mask = 0;
     g_in_mission = true;
 }
 
@@ -1298,7 +1470,13 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
 
     const u32 gp = u32(c.r[28]);
     const bool ran_step = !g_skip_step;
-    if (ran_step) ++g_step_count;
+    const bool was_active = ps2host::HighFpsActive();
+    if (ran_step) {
+        ++g_step_count;
+        if (was_active) {
+            SyncUnsyncedAcBones(c, gp);
+        }
+    }
 
     // Report actual steps run to the engine's high-FPS tracker.
     ps2host::HighFpsFrameSteps(g_step_count, 1);
@@ -1309,6 +1487,18 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
 
     // Update target rate (enters/leaves 120, 144, display, or unlocked).
     ps2host::HighFpsPicture();
+
+    const bool now_active = ps2host::HighFpsActive();
+    if (ran_step && !was_active && now_active) {
+        SyncUnsyncedAcBones(c, gp);
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        const s32 ac_count = s32(mem.Read(gp + kGpAcCount, 4));
+        if (ac_count > 0) {
+            CaptureObjectArray(mem, kAcObjTableAddr, u32(std::min(ac_count, 8)));
+            CaptureObjectArray(mem, kAcPartTableAddr, kAcPartTableCount);
+        }
+        g_cam_cut = true;
+    }
 
     g_picture_ran_step = ran_step;
     g_lock_reticle_stepped_count = 0;
@@ -1586,8 +1776,14 @@ void RegisterHighFpsOverrides() {
     ps2host::Override(kAddrPadEdge, PadEdgeOverride, "AC2:AA high fps: skip pad edge update on non-step pictures");
     ps2host::Override(kAddrVif1Kick, Vif1KickOverride,
                       "AC2:AA high fps: defer VU1 camera matrix upload until interpolated");
+    ps2host::Override(kAddrGsDrawState, GsDrawStateOverride,
+                      "AC2:AA high fps: restore AC count before F_00113380 particle draws");
+    ps2host::Override(kAddrScenePostAc, ScenePostAcOverride,
+                      "AC2:AA high fps: skip F_00113380 AC bone rebuild while interpolated");
     ps2host::Override(kAddrDynObjBuild, DynObjBuildOverride,
                       "AC2:AA high fps: defer dynamic object sort until interpolated");
+    ps2host::Override(kAddrAcWeapons, AcWeaponsOverride,
+                      "AC2:AA high fps: sync AC/part bones before weapons, boosters, and snapshot");
     ps2host::Override(kAddrWorldMarkers, WorldMarkersOverride,
                       "AC2:AA high fps: interpolate world-space markers/flares");
     ps2host::Override(kAddrFadeRender, FadeRenderOverride,
