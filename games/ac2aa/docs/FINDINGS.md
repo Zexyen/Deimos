@@ -68,7 +68,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `high_fps.cpp` | Active | 60 / 120 / 144 / Display / Unlocked FPS in 1P mission/arena/replay loop (`F_001083B0`) with 60 Hz simulation + interpolated rendering; 60 Hz fallback in menus, Garage, FMVs, 2P VS (`F_001092E8`), and iLink/co-op (`game_mode` 1 or 5) |
 | `hd_fonts.cpp` | Active | Phobos Type HD fonts mapped to `SLUS_202.49`: body/pilot-name glyphs via `F_002746D8`/`F_00289688` from the font archive at `*(u32*)0x004682F0` (AC2's banks 9/10/13 are AA's entries 4/5/8), dialogue font at `0x01C6DA80` (CLUT hash `5fe0a7264323966e`), menu atlas `8f7a3f31d4ea88f8` (adds `# * ( )` to the 12x16 row), HUD sheets unchanged from AC2 |
 | `cutscene_skip.cpp` | Active | Start-to-skip in-game scripted mission cutscenes (`F_001083B0`) mapped to `SLUS_202.49` and composed with `high_fps.cpp` (`F_00130C60` fade progression, `F_001A1508`/`F_001A1680`/`F_001A0248` dialogue/voice stop, `F_001BDA20`/`F_0019F428` BGM fade-out) |
-| `fast_save.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `fast_save.cpp` | Active | Steps the memory card wrapper `F_002B3198` (AC2 `F_0027D7E8`) to completion in one call instead of 3 frames per 1 KB chunk; `AC2AA_FAST_SAVE=0` restores PS2 pacing |
 | `spatial_audio.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 
 ## Mapped `SLUS_202.49` addresses (Controls & Prompts)
@@ -183,3 +183,25 @@ Ported in `games/ac2aa/port/high_fps.cpp` (unit tests in `games/ac2aa/port/test_
 - **Mode switch & `libmc` entry point:** `gp - 0x51D8` (`0xFFFFAE28`) selects AC2:AA (`0`) vs AC2 (`1`) in `F_001C15F0`/`F_001C1CE0`; `F_002D05B0` (`sceMcInit`) binds `mcserv` RPC `0x80000400`.
 - **Host read-through overlay (`ac2_save_import.cpp`):** Hooks `F_002D05B0` (`sceMcInit`) to wrap `mcserv` (`0x80000400`) after `InstallIopServers()`. On Memory Card Slot 1 (`port=0, slot=0`), `/BASLUS-20014*` `getdir` (`0x0D`) merges local Deimos `memcard/` entries (taking precedence) with the discovered Phobos/AC2 source directory, and read-only `open`/`seek`/`read`/`close` (`0x02`/`0x04`/`0x05`/`0x03`) serves external files through virtual descriptors (`>= 0x4000`) without writing to Phobos's directory.
 - **AC2 save header layout (`BASLUS-20014Sxx/BASLUS-20014Sxx`, 29,792 bytes):** `+0x00` payload size (`0x7430`), `+0x04` credits (`u32`), `+0x0C` sortie count (`u16`), `+0x34` Shift-JIS pilot name.
+
+## Fast memory card save/load (`SLUS_202.49`)
+
+Mapped from Phobos `F_0027D7E8` by comparing `SLUS_200.14` and `SLUS_202.49` disassembly function by function (branch targets and `lui` immediates masked):
+
+- **Memory card wrapper step:** `F_002B3198` (AC2 `F_0027D7E8`). Identical 82-instruction body: loads op from `state + 0x88`, `sltiu 0xE` bounds check, jump table at `0x004D3C10` (AC2 `0x0043AC10`) with the same op -> case layout (ops 0..2 idle/error, 3..13 -> handlers below), and the same epilogue (`v0 <= 0` = finished/error, clears `+0x88`/`+0x8C`). Called directly from 27 sites in the save/load menus at `ra = 0x001C1224`..`0x001C4714` (`F_001C15F0`/`F_001C1CE0` and siblings).
+- **Wrapper state block:** `0x01D4E0B8` (`lui 0x1D5` + `0xFFFFE0B8`; AC2 `0x01D6A200`). Offsets match AC2: `+0x88` active op, `+0x8C` primary state, `+0x90` GetInfo helper sub-state (loaded into `$t1` before `jal F_002B0260` and stored back from `$v0`), `+0x98` helper scratch, `+0x9C` retry counter. Load/store counts on `+0x88/+0x8C/+0x90/+0x9C` match exactly in the six small handlers and differ by at most two in the five large handlers.
+- **Op handlers (AC2 -> AA, instruction counts):**
+  - op 3 `F_0027AC90` -> `F_002B0498` (108/108)
+  - op 4 `F_0027AE40` -> `F_002B0648` (92/92)
+  - op 5 checksummed save writer `F_0027AFB0` -> `F_002B07B8` (520/546)
+  - op 6 save reader/slot scan `F_0027B7D0` -> `F_002B1040` (458/486)
+  - op 7 raw file writer `F_0027BEF8` -> `F_002B17D8` (358/374)
+  - op 8 `F_0027C490` -> `F_002B1DB0` (400/420)
+  - op 9 `F_0027CF20` -> `F_002B28D0` (70/70)
+  - op 10 `F_0027D038` -> `F_002B29E8` (76/76)
+  - op 11 `F_0027D168` -> `F_002B2B18` (70/70)
+  - op 12 `F_0027CAD0` -> `F_002B2440` (276/292)
+  - op 13 `F_0027D280` -> `F_002B2C30` (346/346)
+  - The larger AA bodies come from AC2's `$gp`-relative globals becoming `lui`-relative loads/stores; the 1 KB chunk logic (`addiu -0x3FB`) is unchanged.
+- **GetInfo helper:** `F_002B0260` (AC2 `F_0027AA58`), 142/142 instructions, only relocations differ (`+0x98` stores at `-0x1EB0` vs AC2 `-0x5D68`).
+- **`mcserv` no-card code (Phobos #57):** the engine submodule already contains `de8f4bb` (`mcserv` returns `-12` for an empty slot). A no-card op ends with `v0 <= 0` from the wrapper, which `fast_save.cpp` treats as finished and returns to the menu unchanged.
