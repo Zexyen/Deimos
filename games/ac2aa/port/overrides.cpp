@@ -392,12 +392,12 @@ void RegisterGameOverrides() {
     ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterHighFpsOverrides();
     ac2::RegisterWidescreenOverrides();
+    ac2::RegisterFastSaveOverrides();
 
     ac2::RegisterHdFontOverrides();
 
 #ifdef DEIMOS_ENABLE_AC2_HOOKS
     // TODO(deimos): Port each remaining module's SLUS_202.49 addresses and enable one by one.
-    ac2::RegisterFastSaveOverrides();
     ac2::RegisterSpatialAudioOverrides();
 #endif
 

@@ -1,10 +1,10 @@
 /*
- * Unit tests for games/ac2/port/fast_save.cpp (fast memory card state machine).
+ * Unit tests for games/ac2aa/port/fast_save.cpp (fast memory card state machine).
  *
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
  *       -Iengine/host/include -Iengine/runtime/include \
- *       games/ac2/port/fast_save.cpp games/ac2/port/test_fast_save.cpp \
+ *       games/ac2aa/port/fast_save.cpp games/ac2aa/port/test_fast_save.cpp \
  *       -o /tmp/test_fast_save && /tmp/test_fast_save
  */
 
@@ -24,8 +24,8 @@
 
 namespace {
 
-constexpr u32 kAddrMcStep = 0x0027D7E8u;
-constexpr u32 kMcStateBase = 0x01D6A200u;
+constexpr u32 kAddrMcStep = 0x002B3198u;
+constexpr u32 kMcStateBase = 0x01D4E0B8u;
 constexpr u32 kMcOpOffset = 0x88u;
 constexpr u32 kMcStateOffset = 0x8Cu;
 constexpr u32 kMcSubStateOffset = 0x90u;
@@ -63,7 +63,7 @@ void ResetTestState() {
 
 }  // namespace
 
-void F_0027D7E8(lifted::Context& c) {
+void F_002B3198(lifted::Context& c) {
     ++g_mc_step_calls;
     if (g_mc_step_impl) g_mc_step_impl(c);
 }
@@ -111,7 +111,7 @@ void TestIdleCallsOnce() {
 
 void TestChunkedWriteCompletesInSingleCall() {
     ResetTestState();
-    // Simulate F_0027AFB0 writing 30 x 1 KB chunks (states 19 -> 20 -> 21 loop).
+    // Simulate F_002B07B8 writing 30 x 1 KB chunks (states 19 -> 20 -> 21 loop).
     WriteMcState(5, 19);
     int chunks_left = 30;
     g_mc_step_impl = [&](lifted::Context& c) {
@@ -227,6 +227,11 @@ void TestEnvVarDisable() {
     EXPECT(g_overrides.count(kAddrMcStep) == 0);
 
     unsetenv("AC2_FAST_SAVE");
+    setenv("AC2AA_FAST_SAVE", "0", 1);
+    ac2::RegisterFastSaveOverrides();
+    EXPECT(g_overrides.count(kAddrMcStep) == 0);
+
+    unsetenv("AC2AA_FAST_SAVE");
     ac2::RegisterFastSaveOverrides();
     EXPECT(g_overrides.count(kAddrMcStep) == 1);
 }
