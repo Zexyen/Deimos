@@ -85,6 +85,7 @@ set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
     ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
     ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/hd_fonts.cpp
     ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
     ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
     ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
@@ -109,7 +110,6 @@ set(DEIMOS_PORT_SOURCES
 if(DEIMOS_ENABLE_AC2_HOOKS)
     list(APPEND DEIMOS_PORT_SOURCES
         ${CMAKE_CURRENT_LIST_DIR}/fast_save.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/hd_fonts.cpp
         ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp)
 endif()
 

@@ -66,7 +66,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `overrides.cpp` (FMV UV fix & `sceMpeg*` native video HLE) | Active | Mapped to `SLUS_202.49` (`0x002A5868` field kick, `0x002C8E08`–`0x002C9310` `libmpeg`); progressive GPU YUV420 active with shake-free IPU fallback |
 | `widescreen.cpp` | Active | Arbitrary aspect ratio (Hor+ / Vert+ / custom `W:H`), 3D projection, HUD/VS layout, extended/centered menus, and FMV 4:3 pillarboxing mapped to `SLUS_202.49` |
 | `high_fps.cpp` | Active | 60 / 120 / 144 / Display / Unlocked FPS in 1P mission/arena/replay loop (`F_001083B0`) with 60 Hz simulation + interpolated rendering; 60 Hz fallback in menus, Garage, FMVs, 2P VS (`F_001092E8`), and iLink/co-op (`game_mode` 1 or 5) |
-| `hd_fonts.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `hd_fonts.cpp` | Active | Phobos Type HD fonts mapped to `SLUS_202.49`: body/pilot-name glyphs via `F_002746D8`/`F_00289688` from the font archive at `*(u32*)0x004682F0` (AC2's banks 9/10/13 are AA's entries 4/5/8), dialogue font at `0x01C6DA80` (CLUT hash `5fe0a7264323966e`), menu atlas `8f7a3f31d4ea88f8` (adds `# * ( )` to the 12x16 row), HUD sheets unchanged from AC2 |
 | `cutscene_skip.cpp` | Active | Start-to-skip in-game scripted mission cutscenes (`F_001083B0`) mapped to `SLUS_202.49` and composed with `high_fps.cpp` (`F_00130C60` fade progression, `F_001A1508`/`F_001A1680`/`F_001A0248` dialogue/voice stop, `F_001BDA20`/`F_0019F428` BGM fade-out) |
 | `fast_save.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
 | `spatial_audio.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |

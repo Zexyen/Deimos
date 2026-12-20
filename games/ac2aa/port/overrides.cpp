@@ -332,22 +332,6 @@ void FmvTeardownOverride(lifted::Context& c) {
 }
 
 }  // namespace
-#ifndef DEIMOS_ENABLE_AC2_HOOKS
-// Stubs for settings_panel.cpp and widescreen.cpp while the remaining AC2
-// guest-address module (hd_fonts) is not yet ported to SLUS_202.49. Remove
-// this block when hd_fonts.cpp is added back to DEIMOS_PORT_SOURCES.
-namespace ac2 {
-
-bool HdFontsEnabled() { return ps2host::SettingOn("hd_fonts", true); }
-void SetHdFontsEnabled(bool on) { ps2host::SetSetting("hd_fonts", on ? "on" : "off"); }
-void SyncHdFontsFromSettings() {}
-void HdFontsEnsureMsgBox() {}
-void HdFontsObserveHudTex0(u64) {}
-bool HdFontsNeedsMenuAtlas() { return false; }
-bool HdFontsInDynamicText() { return false; }
-
-}  // namespace ac2
-#endif
 
 void RegisterGameOverrides() {
     // SLUS_202.49 FMV field kick (odd-field UV shake fix + native video fast path),
@@ -409,9 +393,10 @@ void RegisterGameOverrides() {
     ac2::RegisterHighFpsOverrides();
     ac2::RegisterWidescreenOverrides();
 
+    ac2::RegisterHdFontOverrides();
+
 #ifdef DEIMOS_ENABLE_AC2_HOOKS
     // TODO(deimos): Port each remaining module's SLUS_202.49 addresses and enable one by one.
-    ac2::RegisterHdFontOverrides();
     ac2::RegisterFastSaveOverrides();
     ac2::RegisterSpatialAudioOverrides();
 #endif
