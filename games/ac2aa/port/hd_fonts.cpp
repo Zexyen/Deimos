@@ -31,8 +31,8 @@
 
 #include "stb_truetype.h"
 
-extern void F_00234630(lifted::Context& c);
-extern void F_002487C8(lifted::Context& c);
+extern void F_002746D8(lifted::Context& c);
+extern void F_00289688(lifted::Context& c);
 
 namespace ac2 {
 namespace {
@@ -41,19 +41,19 @@ namespace {
 
 // ------------------------------------------------------------------ constants & hashes
 
-constexpr u64 kMenuAtlasTexHash = 0x0e2c555095d413d0ull;
+constexpr u64 kMenuAtlasTexHash = 0x8f7a3f31d4ea88f8ull;
 constexpr u64 kMenuAtlasClutHash = 0xddb7a31029fc4f67ull;
 constexpr u64 kHudClutHash = 0x1b7e9c4cf0031c24ull;
 constexpr u64 kHudSheet1TexHash = 0x16d76c889260a345ull;
 constexpr u64 kHudSheet4TexHash = 0x722c11bc0edd2e61ull;
-constexpr u64 kMsgClutHash = 0x7ff06e49ed18af66ull;
+constexpr u64 kMsgClutHash = 0x5fe0a7264323966eull;  // AA's msg CLUT, 4 levels off AC2's 7ff06e49ed18af66
 constexpr u64 kMenuDynClutHash = 0x4ae8e18aabfa95acull;
 
-constexpr u32 kAddrMenuDynText1 = 0x00234630u;
-constexpr u32 kAddrMenuDynText2 = 0x002487C8u;
-constexpr u32 kMenuArchivePtrAddr = 0x003F8040u;
-constexpr u32 kMsgFontClutAddr = 0x01CB7B00u;
-constexpr u32 kMsgFontDataAddr = 0x01CB7B40u;
+constexpr u32 kAddrMenuDynText1 = 0x002746D8u;
+constexpr u32 kAddrMenuDynText2 = 0x00289688u;
+constexpr u32 kMenuArchivePtrAddr = 0x004682F0u;
+constexpr u32 kMsgFontClutAddr = 0x01C6DA80u;
+constexpr u32 kMsgFontDataAddr = 0x01C6DAC0u;
 
 /* Returns the active internal resolution multiplier (1 = original 640x448/224,
    2 = 2x, 3 = 3x, 4 = 4x/5x/6x/display). Used to match texture rasterization scale
@@ -421,7 +421,7 @@ AtlasCanvas DecodeAndUpscaleHud256(u64 tex0, const u32* clut, int S) {
     return out;
 }
 
-// ------------------------------------------------------------------ System A: Menu Atlas (e2c555095d413d0)
+// ------------------------------------------------------------------ System A: Menu Atlas (8f7a3f31d4ea88f8)
 // Hybrid compositor: preserves 100% of original menu buttons, bars, gradients, and icons
 // from live GS VRAM while replacing all 4 text regions with crisp Phobos Type glyphs.
 
@@ -446,8 +446,9 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildMenuAtlasFromGs(u64 tex
     static const int kLargeGrid[3][21] = {
         {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U'},
         {'V', 'W', 'X', 'Y', 'Z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '?', '!', '/', '%', '_', '+'},
-        {'-', 0x00D7, 0x00F7, 0x2191, 0x2193, 0x2190, 0x2192, '&', ':', 'k', 0x2161, '\'',
-         0, 0, 0, 0x25CB, 0x00D7, 0x25B3, 0x25A1, 'C', 'r'},
+        // AA: '#' replaces AC2's ' at col 11, and cols 12..14 gain * ( ) (the 12x8 row keeps ').
+        {'-', 0x00D7, 0x00F7, 0x2191, 0x2193, 0x2190, 0x2192, '&', ':', 'k', 0x2161, '#',
+         '*', '(', ')', 0x25CB, 0x00D7, 0x25B3, 0x25A1, 'C', 'r'},
     };
 
     // Original ink: 11x13 px at the cell's top-left (x+0..11, y+0..13). 'H' spans the full 11 px.
@@ -467,7 +468,7 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildMenuAtlasFromGs(u64 tex
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 21; ++col) {
             if (row == 2 && col >= 12) continue;
-            const int cp = kLargeGrid[row][col];
+            const int cp = (row == 2 && col == 11) ? '\'' : kLargeGrid[row][col];
             if (cp == 0) continue;
             const float x0 = float(col * 12 * S);
             const float y0 = float((48 + row * 8) * S);
@@ -812,7 +813,7 @@ void DrawBodyGlyph(AtlasCanvas& cv, PhobosFont font, int cp, float cap_px, float
     });
 }
 
-/* Rasterizes a single dynamic menu glyph (F_00234630 / F_002487C8) into an Sx RGBA8
+/* Rasterizes a single dynamic menu glyph (F_002746D8 / F_00289688) into an Sx RGBA8
    tile representing the 32x32 PSMT4 scratch slot (TBP=0x2D40).
    Matches CLUT 4ae8e18aabfa95ac: constant alpha=0x80, luminance=coverage (used for both
    subtractive drop-shadow pass ALPHA=0x42 and additive foreground pass ALPHA=0x48). */
@@ -836,9 +837,9 @@ std::shared_ptr<const ps2host::texture_pack::Image> RenderMenuDynGlyph(int cp, b
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }
 
-/* Rasterizes a pair of mission-dialogue glyphs (F_00198D80) into an Sx RGBA8 tile
+/* Rasterizes a pair of mission-dialogue glyphs (F_001A08C0) into an Sx RGBA8 tile
    representing the 32x32 PSMT4 slot (TBP=0x3A60): ch0 at [0..10, 0..20], ch1 at [10..20, 0..20].
-   Matches CLUT 7ff06e49ed18af66: alpha=0 where cov==0, (cov, cov, cov, 0x80) where cov>0. */
+   Matches CLUT 5fe0a7264323966e: alpha=0 where cov==0, (cov, cov, cov, 0x80) where cov>0. */
 std::shared_ptr<const ps2host::texture_pack::Image> RenderMsgPairGlyphs(int cp0, int cp1, int S) {
     AtlasCanvas cv(32 * S, 32 * S, 0u);
     // Measured AC2 mission dialogue metrics (10x20 cell): cap top y=2.0, baseline y=15.13 (cap 13.1),
@@ -929,7 +930,7 @@ ps2host::texture_pack::Name HashPsmt4Tile32(ps2host::gs::Memory& scratch, const 
 }
 
 /* Registers all 94 half-width ASCII + 120 full-width Latin/Digit/Roman/Greek glyphs
-   from AC2's in-RAM menu font archive (*(u32*)0x003F8040). */
+   from AA's in-RAM menu font archive (*(u32*)0x004682F0). */
 void EnsureMenuDynGlyphsLoaded() {
     HdFontState& st = State();
     if (!st.enabled.load(std::memory_order_acquire)) return;
@@ -947,7 +948,7 @@ void EnsureMenuDynGlyphsLoaded() {
         return archive + rel;
     };
 
-    const u32 bank_hw = bank_addr(0x0Du);
+    const u32 bank_hw = bank_addr(8u);  // AC2's bank 0x0D; AA's archive drops AC2's first 5 entries
     if (bank_hw == 0u) return;
 
     // Exact 16-entry linear grayscale CLUT used at CBP=0x3C85 (hash = 4ae8e18aabfa95ac).
@@ -979,7 +980,7 @@ void EnsureMenuDynGlyphsLoaded() {
         }
     }
 
-    // 2. Full-width glyphs mapped by func_001BD128 (banks 9 & 10, 10x10 per bank, 12 bytes/row x 24 rows)
+    // 2. Full-width glyphs mapped by func_001BD128 (AA entries 4 & 5 = AC2 banks 9 & 10, 10x10 per bank, 12 bytes/row x 24 rows)
     struct FwRange {
         int id_start;
         int count;
@@ -999,7 +1000,7 @@ void EnsureMenuDynGlyphsLoaded() {
         for (int k = 0; k < r.count; ++k, ++cp) {
             if (r.skip_uni >= 0 && cp == r.skip_uni) ++cp;
             const int id = r.id_start + k;
-            const u32 bank = bank_addr(9u + u32(id / 100));
+            const u32 bank = bank_addr(4u + u32(id / 100));
             if (bank == 0u) continue;
             const int rem = id % 100;
             const int row = rem / 10;
@@ -1026,7 +1027,7 @@ void MenuDynText1Override(lifted::Context& c) {
     EnsureMenuDynGlyphsLoaded();
     const bool patch = HdFontsEnabled();
     if (patch) ++g_dyn_text_depth;
-    F_00234630(c);
+    F_002746D8(c);
     if (patch) --g_dyn_text_depth;
 }
 
@@ -1034,7 +1035,7 @@ void MenuDynText2Override(lifted::Context& c) {
     EnsureMenuDynGlyphsLoaded();
     const bool patch = HdFontsEnabled();
     if (patch) ++g_dyn_text_depth;
-    F_002487C8(c);
+    F_00289688(c);
     if (patch) --g_dyn_text_depth;
 }
 
@@ -1093,8 +1094,8 @@ void HdFontsEnsureMsgBox() {
     u8 tile[512];
     const int S = st.FontScale();
 
-    // F_00198B60 uploads 32x24 pixels (384 bytes = 24 rows x 16 bytes) starting at
-    // 0x01CB7B40 + k * 320 into TBP=0x3A60 (rows 24..31 remain 0).
+    // F_001A06A0 uploads 32x24 pixels (384 bytes = 24 rows x 16 bytes) starting at
+    // 0x01C6DAC0 + k * 320 into TBP=0x3A60 (rows 24..31 remain 0).
     for (int k = 0; k < 47; ++k) {
         std::memset(tile, 0, sizeof(tile));
         std::memcpy(tile, font_raw + k * 320, 384);
