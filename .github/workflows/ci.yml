@@ -152,6 +152,14 @@ jobs:
             -o build/host-tests/test_high_fps
           ./build/host-tests/test_high_fps
 
+      - name: Build and run AC2 widescreen menu tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2aa/port/widescreen.cpp games/ac2aa/port/test_widescreen.cpp \
+            -o build/host-tests/test_widescreen
+          ./build/host-tests/test_widescreen
+
       - name: Build and run AC2 save import tests
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror \
