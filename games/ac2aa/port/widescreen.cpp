@@ -859,7 +859,9 @@ void TransformPrimitiveBatch(const std::vector<VertexRef>& verts,
                         g_menu_frame_vif.has_full_footer ? g_menu_frame_vif.full_footer_y0 : 204.0f;
                     if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= body_y1_max) {
                         // Split-column Garage / Assembly / Color / Performance hangar screens.
-                        if (bx1 <= 312.0f) return Anchor::kLeft;
+                        // Edit Color's RGB panel and 5th swatch end at x=316 and its swatch 5
+                        // selection glow spans 300..320, so the left test runs first up to 320.
+                        if (bx1 <= 320.0f) return Anchor::kLeft;
                         if (bx0 >= 300.0f) return Anchor::kRight;
                         return Anchor::kCentre;
                     }
@@ -1054,7 +1056,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
                                     if (g_menu_frame_vif.menu_extended && g_menu_frame_vif.has_ac_3d && scale.sx < 1.0f) {
                                         const int scax0 = int(val & 0x7FFu);
                                         const int scax1 = int((val >> 16) & 0x7FFu);
-                                        if (scax1 <= 312) a = Anchor::kLeft;
+                                        if (scax1 <= 320) a = Anchor::kLeft;
                                         else if (scax0 >= 312) a = Anchor::kRight;
                                     }
                                 }
@@ -1799,7 +1801,8 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
     } else {
         // Left or right body panel: anchors cleanly outward on 3D AC hangar screens.
         sp.kind = MenuSpanKind::kBodyBox;
-        if (full_x1 <= 312.0f) sp.body_anchor = Anchor::kLeft;
+        // Edit Color's RGB header/body (40..316) and 5th swatch (264..316) stay left.
+        if (full_x1 <= 320.0f) sp.body_anchor = Anchor::kLeft;
         else if (full_x0 >= 300.0f) sp.body_anchor = Anchor::kRight;
         else sp.body_anchor = Anchor::kCentre;
     }
