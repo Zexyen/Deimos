@@ -69,7 +69,7 @@ The AC2-specific guest-address hooks are kept in `games/ac2aa/port/` as referenc
 | `hd_fonts.cpp` | Active | Phobos Type HD fonts mapped to `SLUS_202.49`: body/pilot-name glyphs via `F_002746D8`/`F_00289688` from the font archive at `*(u32*)0x004682F0` (AC2's banks 9/10/13 are AA's entries 4/5/8), dialogue font at `0x01C6DA80` (CLUT hash `5fe0a7264323966e`), menu atlas `8f7a3f31d4ea88f8` (adds `# * ( )` to the 12x16 row), HUD sheets unchanged from AC2 |
 | `cutscene_skip.cpp` | Active | Start-to-skip in-game scripted mission cutscenes (`F_001083B0`) mapped to `SLUS_202.49` and composed with `high_fps.cpp` (`F_00130C60` fade progression, `F_001A1508`/`F_001A1680`/`F_001A0248` dialogue/voice stop, `F_001BDA20`/`F_0019F428` BGM fade-out) |
 | `fast_save.cpp` | Active | Steps the memory card wrapper `F_002B3198` (AC2 `F_0027D7E8`) to completion in one call instead of 3 frames per 1 KB chunk; `AC2AA_FAST_SAVE=0` restores PS2 pacing |
-| `spatial_audio.cpp` | Needs `SLUS_202.49` addresses | Reference kept; gated behind `DEIMOS_ENABLE_AC2_HOOKS` |
+| `spatial_audio.cpp` | Active | Steam Audio 3D HRTF / 5.1 / 7.1 SE emitters and camera listener mapped to `SLUS_202.49` (`0x00457D10` SE slots, `F_0019FA40`/`F_0019F548`/`F_001BCEF8`); split-screen (`game_state + 0x154`) stays 2D |
 
 ## Mapped `SLUS_202.49` addresses (Controls & Prompts)
 
@@ -172,6 +172,31 @@ Ported in `games/ac2aa/port/high_fps.cpp` (unit tests in `games/ac2aa/port/test_
   - `F_00130C60` (`ra = 0x0010886C`, fade state machine): split out from `SceneRender`; preserves `0x002FD2F0 + 0x11D..0x123` and `+0x133..0x134` on non-step frames.
   - `F_00163128` (`ra = 0x0010889C`, FCS box `F_00164C80`, aim diamond `F_00164AC8`, and 3 lock-on reticle modes `F_00163618` / `F_00164098` / `F_00163298` calling `F_00125D60` at `0x00163688` / `0x00164110` / `0x00163340`): re-places interpolated scene around call, advances canonical reticle smoothing once per 60 Hz step, injects interpolated screen coords into `F_00125D60`, and restores immediately after.
 - Non-step skips inside `F_001083B0`: `F_002AC610` (`ra = 0x00108530`), `F_00102BD0` (`ra = 0x00108538`), `F_001089F8` (`ra = 0x00108638`), `F_0019EAA0` (`ra = 0x001087E4`), `F_0019F2A0` (`ra = 0x001087EC`).
+
+## 3D spatial / surround audio (`SLUS_202.49`)
+
+Ported in `games/ac2aa/port/spatial_audio.cpp` from Phobos PR #74. Every SE function was matched against `SLUS_200.14` by masked instruction pattern (opcodes and registers equal, immediates and `jal` targets masked): each AC2:AA body has the same length and instruction layout as its AC2 counterpart, and only the guest addresses below differ. The six SE functions also sit in AC2's order and spacing (`F_0019F548` and `F_0019FA40` are `0x10` and `0x8` bytes shorter; the rest are the same size).
+
+| Role | `SLUS_200.14` | `SLUS_202.49` | Evidence |
+| --- | --- | --- | --- |
+| Play 3D SE | `F_00197EF8` | `F_0019FA40` | Unique 24-instruction hit |
+| Play 2D/UI SE | `F_001985B8` | `F_001A00F8` | Unique 24-instruction hit |
+| Per-frame SE update | `F_001979F0` | `F_0019F548` | Unique 12-instruction hit; calls ambient `F_001BCEF8` first like AC2 calls `F_001AA700` |
+| Set SE position | `F_00198A90` | `F_001A05D0` | Unique hit; identical body (`slot < 63`, mode `== 2`, writes `+0x08`, `+0x10..+0x18`) |
+| Stop SE | `F_00198708` | `F_001A0248` | Unique hit |
+| Stop all SEs | `F_00197E80` | `F_0019F9C8` | Unique hit |
+| Stage ambient emitters | `F_001AA700` | `F_001BCEF8` | Unique 12-instruction hit; identical loop over `0x20`-byte entries (`+0x10` slot, `+0x14` radius) |
+| SE slot table (63 × `0x80`) | `0x003E6B90` | `0x00457D10` | `lui 0x45; lb 0x7D10` in the free-slot scan (`sll 7`, `0x38`/`0x3F` bound) of `F_0019FA40`/`F_001A00F8`; same slot fields (`+0x01`, `+0x04`, `+0x08`, `+0x10`, `+0x36`) |
+| SE request pointer | `gp - 0x409C` (`0xFFFFBF64`) | `gp - 0x4AC8` (`0xFFFFB538`) | Same loads in `F_0019FA40`/`F_001A00F8` |
+| Ambient point table (stride `0x20`) | `0x01D09B20` | `0x01CBFAA0` | `lui 0x1CC; addiu -0x560` in `F_001BCEF8` |
+| Ambient point count | `gp - 0x405C` (`0xFFFFBFA4`) | `gp - 0x4A90` (`0xFFFFB570`) | Loop bound in `F_001BCEF8` |
+| Active player (camera index) | `gp - 0x4D48` (`0xFFFFB2B8`) | `gp - 0x57BC` (`0xFFFFA844`) | `sll 8` + player camera base in `F_0019FA40`/`F_0019F548`/`F_001BCEF8` |
+| Player cameras (stride `0x100`) | `0x002B6080` | `0x002FC800` | Eye `+0x10` (`0x002FC810`) passed to the distance helper, yaw `+0x24` read in `F_001BCEF8`; matches `controls.cpp` |
+| Spectator/replay camera | `0x003C3580` | `0x002FCC00` | Eye `0x002FCC10`, yaw `0x002FCC24` in the same functions |
+| Spectator select | `game_state + 0x144 == 2` | `game_state + 0x144 >= 2` | AC2:AA branches on `slti 2` instead of `== 2` |
+| Split-screen check | `game_state + 0x132 == 3` | `game_state + 0x154 != 0` | `F_0019FA40`/`F_0019F548` pick the two-camera path on `lb 0x154 != 0`; `F_001000E8` writes `+0x154 = (game_mode - 3) < 2` at `0x0010051C`, i.e. 2P VS (`3`) and 2P Co-op (`4`) |
+
+Camera pitch/yaw stay at `+0x20`/`+0x24`: AC2's camera update `F_00154630` and AC2:AA's `F_0015E258` match instruction for instruction and both store to `+0x20`/`+0x24` at the same positions.
 
 ## Armored Core 2 save & emblem import (`SLUS_202.49`)
 
