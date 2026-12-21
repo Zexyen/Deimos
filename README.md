@@ -13,7 +13,8 @@ host. It runs directly on your machine, not in an emulator.
 ## Status
 
 Early bring-up (`v0.1.0-dev`), scaffolded from [Phobos](https://github.com/Zexyen/Phobos)
-(*Armored Core 2*).
+(*Armored Core 2*) as part of the [NEST](https://github.com/Zexyen/NEST)
+launcher ecosystem.
 
 - **Shared runtime & launcher:** `ps2-port-engine` host, native Vulkan renderer,
   built-in Affogato launcher with `SLUS_202.49` SHA-256 verification and GitHub
@@ -105,7 +106,8 @@ python launcher/affogato.py
 ## Brand
 
 The project is named **Deimos** (Mars's second moon, paired with **Phobos** for
-*Armored Core 2*) under the **Nest Program** ([codenames](docs/brand/CODENAMES.md)).
+*Armored Core 2*) under the [**Nest Program**](https://github.com/Zexyen/NEST)
+([codenames](docs/brand/CODENAMES.md)).
 The Deimos app icon and Nest Program mission patch live in
 [docs/brand/icon](docs/brand/icon/) and [docs/brand/patch](docs/brand/patch/).
 
