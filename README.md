@@ -1,5 +1,9 @@
 # Deimos
 
+<p>
+  <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
+</p>
+
 A native PC port of *Armored Core 2: Another Age* (PS2, NTSC-U, `SLUS-20249`),
 built by static recompilation. The game's MIPS code is lifted to C++, checked
 against the original machine code, and compiled into a native executable that
