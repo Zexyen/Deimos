@@ -184,10 +184,8 @@ DecodedImage ResampleRgba(const DecodedImage& src, int dst_w, int dst_h) {
 }
 
 struct BrandArt {
-    DecodedImage icon;
-    DecodedImage patch;
-    DecodedImage icon_scaled;
-    DecodedImage patch_scaled;
+    DecodedImage logo;
+    DecodedImage logo_scaled;
     bool loaded = false;
 
     void EnsureLoaded() {
@@ -203,22 +201,15 @@ struct BrandArt {
             }
             if (px) stbi_image_free(px);
         };
-        decode(kArtIconPng, kArtIconPngSize, &icon);
-        decode(kArtPatchPng, kArtPatchPngSize, &patch);
+        decode(kArtLogoPng, kArtLogoPngSize, &logo);
     }
 
-    const DecodedImage& IconAt(int sz) {
+    const DecodedImage& LogoAt(int height) {
         EnsureLoaded();
-        if (sz <= 0 || icon.rgba.empty()) return icon_scaled;
-        if (icon_scaled.w != sz || icon_scaled.h != sz) icon_scaled = ResampleRgba(icon, sz, sz);
-        return icon_scaled;
-    }
-
-    const DecodedImage& PatchAt(int sz) {
-        EnsureLoaded();
-        if (sz <= 0 || patch.rgba.empty()) return patch_scaled;
-        if (patch_scaled.w != sz || patch_scaled.h != sz) patch_scaled = ResampleRgba(patch, sz, sz);
-        return patch_scaled;
+        if (height <= 0 || logo.rgba.empty()) return logo_scaled;
+        const int width = height * logo.w / logo.h;
+        if (logo_scaled.w != width || logo_scaled.h != height) logo_scaled = ResampleRgba(logo, width, height);
+        return logo_scaled;
     }
 };
 
@@ -1426,17 +1417,14 @@ private:
         const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
         const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
 
-        // Brand top-left (icon + DEIMOS + version).
+        // Brand top-left (wordmark + version).
         BrandArt& art = Art();
-        const int icon_sz = std::max(16, I(64.0f));
-        const DecodedImage& icon_img = art.IconAt(icon_sz);
-        if (!icon_img.rgba.empty()) {
-            cv.BlitRgba1To1(I(52.0f), I(40.0f), icon_img.rgba.data(), icon_img.w, icon_img.h);
+        const DecodedImage& logo_img = art.LogoAt(std::max(16, I(40.0f)));
+        if (!logo_img.rgba.empty()) {
+            cv.BlitRgba1To1(I(50.0f), I(42.0f), logo_img.rgba.data(), logo_img.w, logo_img.h);
         }
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(21), S(2.0f), "DEIMOS", S(130.0f), S(46.0f), S(28.0f),
-                              ui::kText);
         ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(14), S(3.2f), "AC2:AA RECOMP \xc2\xb7 V" + ui::ToUpper(ctx_->game_version),
-                              S(130.0f), S(74.0f), S(22.0f), ui::kMute);
+                             S(52.0f), S(86.0f), S(22.0f), ui::kMute);
 
         // Compute PARTS tag (HD 4X / HD 2X / HD FONT / PACK / OFF).
         const ui::CatalogRow* hd_row = ui::FindCatalogRow("hd_textures");
@@ -1532,20 +1520,9 @@ private:
             }
         }
 
-        // Hero mission patch centered in right area (x=480..1244, y=96..408).
-        const int patch_sz_i = std::max(32, I(296.0f));
-        const DecodedImage& patch_img = art.PatchAt(patch_sz_i);
-        if (!patch_img.rgba.empty()) {
-            const float patch_sz = float(patch_sz_i);
-            const float px = S(480.0f) + (S(764.0f) - patch_sz) * 0.5f;
-            const float py = S(102.0f);
-            cv.FillCircleAA(px + patch_sz * 0.5f, py + patch_sz * 0.5f + S(8.0f), patch_sz * 0.45f, {0, 0, 0, 88});
-            cv.BlitRgba1To1(int(std::round(px)), int(std::round(py)), patch_img.rgba.data(), patch_img.w, patch_img.h);
-        }
-
-        // Bottom readout panels (x=520..1204, y=418, h=190).
-        const ui::RectF stat_p{S(520.0f), S(418.0f), S(348.0f), S(190.0f)};
-        const ui::RectF ready_p{S(886.0f), S(418.0f), S(318.0f), S(190.0f)};
+        // Readout panels (x=520..1204, y=215, h=190).
+        const ui::RectF stat_p{S(520.0f), S(215.0f), S(348.0f), S(190.0f)};
+        const ui::RectF ready_p{S(886.0f), S(215.0f), S(318.0f), S(190.0f)};
         cv.DrawChamferPanel(stat_p.x, stat_p.y, stat_p.w, stat_p.h, S(16.0f), ui::kPanelBg, ui::kLine, true, s);
         cv.DrawChamferPanel(ready_p.x, ready_p.y, ready_p.w, ready_p.h, S(16.0f), ui::kPanelBg, ui::kLine, true, s);
 

@@ -787,7 +787,7 @@ class Launcher:
         return {
             "mode": "release" if self.release else "dev",
             "game": {"title": self.game.get("title", self.target), "version": self.installed_version or self.game.get("version", ""),
-                     "executable": self.game["executable"], "codename": "DEIMOS"},
+                     "executable": self.game["executable"]},
             "platform": PLATFORM,
             "disc": disc,
             "build": build,
@@ -1419,9 +1419,9 @@ def make_server(launcher: Launcher, port: int = 0) -> http.server.ThreadingHTTPS
     server.exit = threading.Event()
     index = (os.path.join(launcher.ui, "index.html"), "text/html; charset=utf-8")
     server.static = {"/": index, "/index.html": index,
-                     "/patch.png": (os.path.join(launcher.repo, "docs", "brand", "patch",
-                                                 "nest-program-deimos-patch-256.png"), "image/png"),
-                     "/icon.png": (os.path.join(launcher.repo, "assets", "icon.png"), "image/png")}
+                     "/icon.ico": (os.path.join(launcher.repo, "assets", "icon.ico"), "image/x-icon"),
+                     "/logo.svg": (os.path.join(launcher.repo, "docs", "brand", "logo", "deimos-logo-dark.svg"),
+                                   "image/svg+xml")}
     server.static.update({"/fonts/" + f: (os.path.join(launcher.ui, "fonts", f), "font/woff2") for f in FONTS})
     return server
 

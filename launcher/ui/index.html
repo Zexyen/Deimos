@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="affogato-token" content="{{TOKEN}}">
 <title>Deimos · Affogato Launcher</title>
-<link rel="icon" href="/icon.png">
+<link rel="icon" href="/icon.ico">
 <style>
 @font-face{font-family:"Orbitron";font-weight:700;src:url(fonts/orbitron-700.woff2) format("woff2")}
 @font-face{font-family:"Orbitron";font-weight:900;src:url(fonts/orbitron-900.woff2) format("woff2")}
@@ -62,9 +62,8 @@ button.hint:hover span{color:#fff}
 .gl{width:22px;height:22px;flex:none}
 
 /* ---------- title screen */
-.brand{position:absolute;left:52px;top:40px;display:flex;align-items:center;gap:14px}
-.brand img{width:64px;height:64px}
-.brand .bt{font:900 20px var(--hud);letter-spacing:.1em}
+.brand{position:absolute;left:50px;top:42px}
+.brand img{display:block;height:40px;margin-bottom:8px}
 .brand .ver{font:600 13px var(--ui);letter-spacing:.3em;color:var(--mute)}
 .menu{position:absolute;left:52px;top:144px;width:380px;display:flex;flex-direction:column;gap:8px}
 .mi{position:relative;height:60px;display:flex;align-items:center;gap:14px;padding:0 18px 0 24px;background:rgba(9,32,44,.45);border:1px solid var(--line-dim);clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background .12s;width:100%}
@@ -81,9 +80,7 @@ button.hint:hover span{color:#fff}
 .mi.sel::before{content:"";position:absolute;left:6px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:10px solid var(--amber)}
 .mi.dim{cursor:default}
 .mi.dim .k,.mi.dim.sel .k{color:#5f7a8a;text-shadow:none}
-.hero{position:absolute;left:480px;top:96px;right:36px;bottom:112px}
-.hero .logo{position:absolute;left:50%;top:6px;height:300px;filter:drop-shadow(0 10px 30px rgba(0,0,0,.6));transform:translateX(-50%)}
-.readout{position:absolute;left:40px;right:40px;bottom:0;height:190px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+.readout{position:absolute;left:520px;top:215px;width:684px;height:190px;display:grid;grid-template-columns:348px 318px;gap:18px}
 .stat{padding:12px 18px}
 .stat table{width:100%;border-collapse:collapse;font:600 17px var(--ui);letter-spacing:.08em;text-transform:uppercase}
 .stat td{padding:2px 0;color:#bfe0ee;white-space:nowrap}
@@ -228,7 +225,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
 
   <!-- ================= TITLE ================= -->
   <section class="screen" id="title" aria-label="Main menu">
-    <div class="brand"><img src="/icon.png" alt=""><div><div class="bt" id="t-code">DEIMOS</div><div class="ver" id="t-ver"></div></div></div>
+    <div class="brand"><img src="/logo.svg" alt="Deimos"><div class="ver" id="t-ver"></div></div>
     <nav class="menu" aria-label="Main menu">
       <button class="mi" data-nav data-act="play" id="t-play"><span class="num">01</span><span><span class="k" style="display:block">SORTIE</span><span class="s">Play the game</span></span></button>
       <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s" id="t-asm-sub">Disc image and build</span></span></button>
@@ -237,9 +234,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
       <button class="mi" data-nav data-act="go" data-to="updates"><span class="num">05</span><span><span class="k" style="display:block">UPDATES</span><span class="s">GitHub releases &amp; version</span></span><span class="tag" id="t-utag"></span></button>
       <button class="mi" data-nav data-act="exit"><span class="num">06</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
     </nav>
-    <div class="hero">
-      <img class="logo" src="/patch.png" alt="Deimos, Nest Program mission patch">
-      <div class="readout">
+    <div class="readout">
         <div class="panel stat" style="position:relative"><span class="ptab">Status</span>
           <table id="t-stat"></table>
         </div>
@@ -248,7 +243,6 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
           <div class="big" id="t-big"></div>
           <div class="note" id="t-note"></div>
         </div>
-      </div>
     </div>
     <div class="foot"><div class="fl" id="t-foot">Build from your own disc · nothing is downloaded</div><div class="grow"></div><span data-hints="x"></span></div>
   </section>
@@ -547,7 +541,6 @@ function render() {
 
 function renderTitle() {
   const d = S.disc, b = S.build, ph = buildPhase(b);
-  setText($("#t-code"), S.game.codename);
   setText($("#t-ver"), `AC2 RECOMP · v${S.game.version}`);
   const play = $("#t-play");
   play.classList.toggle("dim", !S.ready);
