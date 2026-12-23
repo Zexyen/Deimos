@@ -302,8 +302,8 @@ class Server(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(self.server.token.encode(), page)
         self.assertNotIn(b"{{TOKEN}}", page)
-        self.assertEqual(self.request("GET", "/patch.png", token=False)[0], 200)
-        self.assertEqual(self.request("GET", "/icon.png", token=False)[0], 200)
+        self.assertEqual(self.request("GET", "/icon.ico", token=False)[0], 200)
+        self.assertEqual(self.request("GET", "/logo.svg", token=False)[0], 200)
         for path in ("/../launcher/affogato.py", "/fonts/x", "/launcher/affogato.py", "/fonts/../index.html",
                      "/%2e%2e/README.md", "/settings.json"):
             self.assertEqual(self.request("GET", path, token=False)[0], 404, path)

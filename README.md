@@ -1,4 +1,9 @@
-# Deimos
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/deimos-logo-dark.svg">
+    <img alt="Deimos" src="docs/brand/logo/deimos-logo-light.svg" height="64">
+  </picture>
+</h1>
 
 <p>
   <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
@@ -112,8 +117,8 @@ python launcher/affogato.py
 The project is named **Deimos** (Mars's second moon, paired with **Phobos** for
 *Armored Core 2*) under the [**Nest Program**](https://github.com/Zexyen/NEST)
 ([codenames](docs/brand/CODENAMES.md)).
-The Deimos app icon and Nest Program mission patch live in
-[docs/brand/icon](docs/brand/icon/) and [docs/brand/patch](docs/brand/patch/).
+The logo and mark live in [docs/brand/logo](docs/brand/logo/) and the app icon in
+[docs/brand/icon](docs/brand/icon/).
 
 ## Credits
 

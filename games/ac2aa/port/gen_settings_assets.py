@@ -183,10 +183,9 @@ def gen_phobos_fonts(fonts_dir: str) -> str:
     return "\n".join(lines)
 
 
-def gen_art(icon_path: str, patch_path: str) -> str:
+def gen_art(logo_path: str) -> str:
     specs = [
-        (icon_path, "kArtIconPng"),
-        (patch_path, "kArtPatchPng"),
+        (logo_path, "kArtLogoPng"),
     ]
     lines = [
         "// Generated from Deimos brand PNG assets by gen_settings_assets.py. Do not edit.",
@@ -213,8 +212,7 @@ def main() -> None:
     parser.add_argument("--out-fonts", required=True, help="Output path for settings_fonts.inc")
     parser.add_argument("--phobos-fonts", default=None, help="Directory with Phobos Type TTF files")
     parser.add_argument("--out-phobos-fonts", default=None, help="Output path for phobos_fonts.inc")
-    parser.add_argument("--art-icon", default=None, help="Path to assets/icon.png")
-    parser.add_argument("--art-patch", default=None, help="Path to nest-program-deimos-patch-1024.png")
+    parser.add_argument("--art-logo", default=None, help="Path to deimos-logo-dark.png")
     parser.add_argument("--out-art", default=None, help="Output path for launcher_art.inc")
     args = parser.parse_args()
 
@@ -222,8 +220,8 @@ def main() -> None:
     write_if_changed(args.out_fonts, gen_fonts(args.fonts))
     if args.phobos_fonts and args.out_phobos_fonts:
         write_if_changed(args.out_phobos_fonts, gen_phobos_fonts(args.phobos_fonts))
-    if args.out_art and args.art_icon and args.art_patch:
-        write_if_changed(args.out_art, gen_art(args.art_icon, args.art_patch))
+    if args.out_art and args.art_logo:
+        write_if_changed(args.out_art, gen_art(args.art_logo))
 
 
 if __name__ == "__main__":

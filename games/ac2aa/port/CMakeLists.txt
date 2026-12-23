@@ -51,8 +51,7 @@ set(AC2AA_LAUNCHER_ART_INC ${AC2AA_SETTINGS_GEN_DIR}/launcher_art.inc)
 set(AC2AA_SETTINGS_JSON ${CMAKE_CURRENT_LIST_DIR}/../../../launcher/settings.json)
 set(AC2AA_SETTINGS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts)
 set(AC2AA_PHOBOS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts/phobos)
-set(AC2AA_ART_ICON ${CMAKE_CURRENT_LIST_DIR}/../../../assets/icon.png)
-set(AC2AA_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-deimos-patch-1024.png)
+set(AC2AA_ART_LOGO ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/logo/deimos-logo-dark.png)
 add_custom_command(
     OUTPUT ${AC2AA_SETTINGS_CATALOG_INC} ${AC2AA_SETTINGS_FONTS_INC} ${AC2AA_PHOBOS_FONTS_INC} ${AC2AA_LAUNCHER_ART_INC}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py
@@ -62,8 +61,7 @@ add_custom_command(
             --out-fonts ${AC2AA_SETTINGS_FONTS_INC}
             --phobos-fonts ${AC2AA_PHOBOS_FONTS_DIR}
             --out-phobos-fonts ${AC2AA_PHOBOS_FONTS_INC}
-            --art-icon ${AC2AA_ART_ICON}
-            --art-patch ${AC2AA_ART_PATCH}
+            --art-logo ${AC2AA_ART_LOGO}
             --out-art ${AC2AA_LAUNCHER_ART_INC}
     DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py
             ${AC2AA_SETTINGS_JSON}
@@ -75,8 +73,7 @@ add_custom_command(
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-display.ttf
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-hud.ttf
             ${AC2AA_PHOBOS_FONTS_DIR}/phobos-wide.ttf
-            ${AC2AA_ART_ICON}
-            ${AC2AA_ART_PATCH}
+            ${AC2AA_ART_LOGO}
     COMMENT "Generating Deimos Affogato launcher, settings panel, and font assets")
 
 set(DEIMOS_PORT_SOURCES
