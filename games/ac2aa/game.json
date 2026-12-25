@@ -1,7 +1,7 @@
 {
   "name": "Armored Core 2: Another Age (SLUS-20249)",
   "title": "Armored Core 2: Another Age",
-  "version": "0.6",
+  "version": "0.7",
   "iso": "../../Armored Core 2 - Another Age (USA).iso",
   "executable": "SLUS_202.49",
   "executable_sha256": "9eff4b0d6adc9d7a937707c26d25ff9aefe7918220747ce79dce8bbd452c1f33",
