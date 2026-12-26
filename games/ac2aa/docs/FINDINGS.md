@@ -90,10 +90,23 @@ Verified against `SLUS_202.49` disassembly and live headless runs in AC Test and
 | Over Boost & Limiter Release | `0x00147DA8` (called at `0x0013ECE0` in `F_0013EC80`) | Limiter Release (`0x00147E10`–`0x00147E74`) requires all four shoulder masks (`strafe_left` `+0x740`, `strafe_right` `+0x742`, `look_up` `+0x744`, `look_down` `+0x746`) held in `ac + 0xB4` plus `over_boost` (`+0x74A`) rising edge in `ac + 0xB8` |
 | Key Assign screen & font measure | `0x0029B138` / `0x0028A568` | Reads 14 label pointers from `0x004988E8`; 47-entry glyph table at `0x00497F00` (`A-Z 0-9 a-h / % -`) |
 
+### Mouse free camera
+
+`port/controls.cpp`, off by default: the mouse moves only the camera, up to 90 degrees
+ahead of the AC. The lead is added to `ac->yaw` and `ac->pitch` only while `F_0015E258`
+runs. The port holds AC2:AA's turn button so the AC enters its own turn states, and
+replaces `F_00146BA8(ac, f12 = acceleration, f13 = top speed)`'s step to stop on the
+target; AC2:AA acts on that button for a few frames after its release (`F_0013EA28`
+reads held buttons through an 8-entry ring at `ac + 0xC0`). The lock-on box uses the
+AC's own angles, so it shows where the AC really aims while it catches up. Forward stays
+the AC's forward. While a turn booster runs (`ac + 0x19D4 != 0`, `F_00148C68`),
+`F_00146BA8` does not turn the AC, so the port leaves the turn alone and the camera goes
+with the AC.
+
 ### Guest RAM structs & tables
 
 - **AC entity array:** base `0x00306F40`, stride `0x3CA0` (grew from AC2's `0x38E0`). Verified field offsets: `+0x04` AP (`s32`), `+0x0C` AC state (`u16`, `0` = standing idle), `+0x24` pitch lock timer (`s32`), `+0x30` pitch angle (`f32`), `+0x40` pitch velocity (`f32`), `+0x64` yaw angle (`f32`), `+0xA8` yaw velocity (`f32`), `+0x730..0x74A` 14× `u16` Key Config action masks, `+0xCE4` per-state frame timer (`s32`).
-- **Pitch constants:** `0x0049A1B8` (`+0x10 = -1.1781f`, `+0x14 = +1.1781f`).
+- **Pitch constants:** `0x0049A1B8` (`+0x04 = 0.00136f` acceleration, `+0x0C = 0.027f` top speed, `+0x10 = -1.1781f`, `+0x14 = +1.1781f`).
 - **Camera array:** base `0x002FC800`, stride `0x100`. Verified offsets: `+0x00` mode (`u8`, `0` = 3rd-person, `1` = 1st-person), `+0x08` frame counter (`u32`), `+0x10` `prev_eye` (`f32[3]`), `+0x30` `prev_target` (`f32[3]`), `+0x54` `height_off` (`f32`).
 - **Game state:** base `0x002FD2F0`. Verified offsets: `+0x11C` `input_locked` (`s8`), `+0x11D` `mission_state` (`u8`; `3`/`4`/`5` = end fade-out / post-battle prompt), `+0x132` `game_mode` (`s8`: `0` = Mission/Test, `1` = i.Link VS, `2` = 1P VS COM, `3` = 2P Splitscreen VS, `4` = 2P Splitscreen Co-op, `5` = i.Link Co-op).
 - **Raw DS2 pad buffer (`F_00102BD0`):** base `0x002EB780`, stride `0x24` per port (`+0x00` status, `+0x01` mode/id `0x73`/`0x79`, `+0x02` active-high buttons, `+0x04..+0x07` sticks `rsx, rsy, lsx, lsy`). Note that AC2:AA's `F_001089F8` and `F_001099C8` synthesize D-pad bits (`0x10`/`0x40`/`0x80`/`0x20`) from the left stick (`pad + 6`/`+ 7`, thresholds `< -64` / `>= +65`) before calling `F_0013E6D8`; `controls.cpp` strips those synthesized D-pad bits in Modern layout so left-stick strafing does not also trigger Classic turning.
