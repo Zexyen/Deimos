@@ -292,6 +292,8 @@ lifted::Context MakeCtx(u32 ra) {
 }
 
 int g_failures = 0;
+bool g_interrupt_taken = false;
+bool g_taken_before_wait = false;
 
 void Check(bool cond, const char* msg) {
     if (!cond) {
@@ -355,6 +357,10 @@ void Call(Context& c, u32 target) {
         it->second(c);
     }
 }
+void BudgetSpent(Context& c, u32) {
+    c.attention = 0;
+    g_interrupt_taken = true;
+}
 }  // namespace lifted
 
 namespace ps2host {
@@ -389,7 +395,7 @@ Memory& GuestMemory() { return g_mem; }
 
 void Override(u32 address, GuestFunction fn, const char*) { g_overrides[address] = fn; }
 void AddIdleLoop(u32) {}
-InterruptWait::InterruptWait() = default;
+InterruptWait::InterruptWait() { g_taken_before_wait = g_interrupt_taken; }
 InterruptWait::~InterruptWait() = default;
 std::atomic<bool>& StopRequested() { return g_stop_requested; }
 bool WindowClosed() { return false; }
@@ -1339,6 +1345,15 @@ void TestSinglePlayerAcBoneSyncPrevents113380CorruptionAndPhaseLag() {
     LeaveMission();
 }
 
+// Taken after the wait starts, the interrupt leaves it spinning until the blank (Zexyen/Phobos#111).
+void TestPendingInterruptTakenBeforeBlankWait() {
+    auto c = MakeCtx(0x001001A4u);
+    c.budget = 0;
+    g_interrupt_taken = g_taken_before_wait = false;
+    g_overrides.at(0x002BACF8u)(c);
+    Check(g_taken_before_wait, "a pending interrupt is taken before the blank wait starts");
+}
+
 }  // namespace
 
 int main() {
@@ -1353,6 +1368,7 @@ int main() {
     TestMouseAimOrbitDoesNotFalseCutWhileRealCutSnaps();
     TestF9MenuPausesSimulationAt60AndHighFps();
     TestSinglePlayerAcBoneSyncPrevents113380CorruptionAndPhaseLag();
+    TestPendingInterruptTakenBeforeBlankWait();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);
