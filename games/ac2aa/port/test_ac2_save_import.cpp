@@ -5,7 +5,8 @@
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
  *       -Iengine/host/include -Iengine/runtime/include \
- *       games/ac2aa/port/ac2_save_import.cpp games/ac2aa/port/test_ac2_save_import.cpp \
+ *       games/ac2aa/port/ac2_save_import.cpp games/ac2aa/port/save_import.cpp \
+ *       games/ac2aa/port/test_ac2_save_import.cpp \
  *       -o /tmp/test_ac2_save_import && /tmp/test_ac2_save_import
  */
 

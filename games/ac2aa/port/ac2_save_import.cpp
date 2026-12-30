@@ -26,6 +26,7 @@
 #include "ps2host/platform.h"
 #include "ps2host/run.h"
 #include "ps2host/settings.h"
+#include "save_import.h"
 
 #ifdef _WIN32
 #include <shobjidl.h>
@@ -301,8 +302,14 @@ void SceMcInitOverride(lifted::Context& c) {
                 return DiscoverAc2SavesFromHost(player_dir, "", local_mc);
             };
             ps2host::RegisterRpcServer(kMcservRpcSid,
-                                       MakeAc2OverlayMcserv(std::move(base), std::move(local_fn), std::move(disc_fn)));
+                                       MakeAc2OverlayMcserv(std::move(base), local_fn, disc_fn));
             g_mcserv_wrapped = true;
+            if (!local_fn().empty()) {
+                std::vector<std::string> phobos;
+                for (const Ac2SaveEntry& e : disc_fn().entries)
+                    if (!e.from_local) phobos.push_back(e.folder_name);
+                ImportSaves(fs::u8path(local_fn()), phobos);
+            }
             const Ac2SaveDiscovery info = disc_fn();
             if (info.HasAny()) {
                 std::fprintf(stderr, "[ac2-import] ready: %s (%s)\n",
