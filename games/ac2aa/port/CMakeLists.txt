@@ -88,6 +88,7 @@ set(DEIMOS_PORT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
     ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/save_import.cpp
     ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
     ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp
     ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp

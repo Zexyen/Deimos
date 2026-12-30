@@ -96,6 +96,19 @@ needed for human-readable decompilation in `games/ac2aa/src/generated/`;
 For packaging and shipping prebuilt releases, see
 [docs/RELEASING.md](docs/RELEASING.md).
 
+### Bringing over your PS2 saves
+
+1. Copy your memory card image (`.mcd`, `.mc2` or `.ps2`), or a single save as a
+   `.psu`, into the `memcard` folder next to the game. The AppImage uses
+   `~/.local/share/ac2aa/memcard`.
+2. Start the game and choose LOAD GAME.
+
+Saves already in the folder are never overwritten. An imported one takes the next
+free slot (the game only lists 00 to 07). The original file is moved to
+`memcard-imported`. Only USA saves work, from Another Age (`BASLUS-20249`) or
+Armored Core 2 (`BASLUS-20014`, under CONVERT DATA (AC2)). If a save doesn't show
+up, the `[import]` lines in `ac2aa.log` say why.
+
 ### Affogato Launcher
 
 Launching `ac2aa` directly opens the built-in Affogato launcher inside the

@@ -163,9 +163,18 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror \
             -Iengine/host/include -Iengine/runtime/include \
-            games/ac2aa/port/ac2_save_import.cpp games/ac2aa/port/test_ac2_save_import.cpp \
+            games/ac2aa/port/ac2_save_import.cpp games/ac2aa/port/save_import.cpp \
+            games/ac2aa/port/test_ac2_save_import.cpp \
             -o build/host-tests/test_ac2_save_import
           ./build/host-tests/test_ac2_save_import
+
+      - name: Build and run PS2 save import tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2aa/port/save_import.cpp games/ac2aa/port/test_save_import.cpp \
+            -o build/host-tests/test_save_import
+          ./build/host-tests/test_save_import
 
       - name: Build and run AC2 launcher SFX tests
         run: |
